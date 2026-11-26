@@ -6,3 +6,17 @@ obj
 *.userprefs
 Staging/
 UpgradeLog*.htm
+
+# рабочие области инструментария и артефактов
+.tools/
+.tmp/
+dist/
+.android-build/
+
+# референсные документы чужих проектов
+examples/
+
+# артефакты сборки .NET / Android
+*.binlog
+TestResults/
+
