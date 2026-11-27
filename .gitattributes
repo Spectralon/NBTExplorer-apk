@@ -1,0 +1,24 @@
+# Бинарные правила — только они. Правила конвертации EOL (в т.ч. `* text=auto`) здесь
+# сознательно ОТСУТСТВУЮТ: фикстуры в Tests/Fixtures/** побайтово значимы (их sha256
+# зафиксированы в Tests/Fixtures/FIXTURES.md и проверяются тестами), а EOL-нормализация
+# сломала бы и хеши, и gzip/NBT-структуру. См. report.md §6.
+*.dat binary
+*.dat_old binary
+*.dat_mcr binary
+*.nbt binary
+*.schematic binary
+*.mca binary
+*.mcr binary
+*.rc binary
+*.bpt binary
+*.lock binary
+*.dll binary
+*.exe binary
+*.pdb binary
+*.png binary
+*.ico binary
+*.icns binary
+*.keystore binary
+*.zip binary
+*.jar binary
+*.apk binary

@@ -12,6 +12,15 @@
     <Deterministic>true</Deterministic>
     <DebugType>portable</DebugType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!--
+      .NET 8 SDK по умолчанию встраивает git-ревизию в AssemblyInformationalVersion/ProductVersion
+      (`1.3.9+<git-sha>`), поэтому даже при Deterministic=true байты (и sha256) dll меняются после
+      каждого коммита — сверять артефакты между сборками невозможно (report.md §6).
+      Отключение git-revision делает хеши стабильным бейзлайном: один и тот же sha256 для чистых
+      сборок разных коммитов. Для Android-артефактов хеш всё равно не воспроизводится
+      (PE TimeDateStamp/MVID — report.md §6): там сверять размер + API/IL.
+    -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <PropertyGroup>

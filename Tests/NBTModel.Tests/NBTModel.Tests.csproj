@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    NBTModel.Tests — автотесты платформо-независимой модели NBTExplorer (headless, без UI).
+    Собственный мини-раннер (Harness.cs/Program.cs): NuGet-пакетов нет и быть не должно —
+    среда офлайн, а xunit/nunit тянут раннер-обвязку (report.md §6, AGENTS.md «Команды сборки»).
+    Проект НЕ подключён к NBTExplorer.sln: solution сейчас содержит легаси net2.0 `NBTExplorer`
+    и WiX-установщик и целиком не собирается; это лечится в фазе S5. Сборка и запуск — напрямую:
+      dotnet build Tests\NBTModel.Tests\NBTModel.Tests.csproj -c Release -m:1 -nr:false
+      .\Tests\run.ps1
+    Покрыто ядро: round-trip NBT-файлов, дифференциал с легаси-бинарём References\Substrate.dll,
+    region-файлы (anvil .mca). Cubic/schematic/поиск/фильтры/clipboard — отдельная задача.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!--
+      AssemblyName=NBTModelTests — чтобы exe/dll не совпадали по имени с проектом и не путались
+      с NBTModel.dll в выходном каталоге.
+    -->
+    <AssemblyName>NBTModelTests</AssemblyName>
+    <RootNamespace>NBTExplorer.Tests</RootNamespace>
+    <!--
+      GenerateAssemblyInfo=false — единое правило репозитория (легаси Properties/AssemblyInfo.cs
+      в других проектах) + здесь нет своего AssemblyInfo.cs; без false SDK генерирует атрибуты
+      сборки, что вместе с IncludeSourceRevisionInInformationalVersion даёт нестабильный хеш.
+    -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <IsPackable>false</IsPackable>
+    <!--
+      CS0414/CS0169 — поля тестовых таблиц, заполняемые только в инициализаторах ожиданий;
+      CA1416 приходит из Directory.Build.props. PackageReference'ов нет намеренно.
+    -->
+    <NoWarn>$(NoWarn);CS0414;CS0169</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Единственная зависимость — модель (Substrate приходит транзитивно, как в NBTUtil).
+      Легаси-бинарь References\Substrate.dll ссылкой НЕ является: он грузится в отдельный
+      AssemblyLoadContext через рефлексию (DifferentialLegacyTests.cs) — net2.0-сборка не может
+      быть ссылкой net8.0-проекта (report.md §2).
+    -->
+    <ProjectReference Include="..\..\NBTModel\NBTModel.csproj" />
+  </ItemGroup>
+
+</Project>
