@@ -1,82 +1,82 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<Project ToolsVersion="12.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
-  <PropertyGroup>
-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
-    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
-    <ProjectGuid>{BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF}</ProjectGuid>
-    <OutputType>Exe</OutputType>
-    <AppDesignerFolder>Properties</AppDesignerFolder>
-    <RootNamespace>NBTUtil</RootNamespace>
-    <AssemblyName>NBTUtil</AssemblyName>
-    <TargetFrameworkVersion>v2.0</TargetFrameworkVersion>
-    <FileAlignment>512</FileAlignment>
-    <TargetFrameworkProfile />
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
-    <DebugSymbols>true</DebugSymbols>
-    <DebugType>full</DebugType>
-    <Optimize>false</Optimize>
-    <OutputPath>bin\Debug\</OutputPath>
-    <DefineConstants>DEBUG;TRACE</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
-    <DebugType>pdbonly</DebugType>
-    <Optimize>true</Optimize>
-    <OutputPath>bin\Release\</OutputPath>
-    <DefineConstants>TRACE</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-  </PropertyGroup>
-  <ItemGroup>
-    <Reference Include="Substrate">
-      <HintPath>..\References\Substrate.dll</HintPath>
-    </Reference>
-    <Reference Include="System" />
-    <Reference Include="System.Data" />
-    <Reference Include="System.Xml" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="ConsoleOptions.cs" />
-    <Compile Include="ConsoleRunner.cs" />
-    <Compile Include="NDesk\Options.cs" />
-    <Compile Include="Ops\ConsoleOperation.cs" />
-    <Compile Include="Ops\EditOperation.cs" />
-    <Compile Include="Ops\JsonOperation.cs" />
-    <Compile Include="Ops\PrintOperation.cs" />
-    <Compile Include="Ops\PrintTreeOperation.cs" />
-    <Compile Include="Ops\SetListOperation.cs" />
-    <Compile Include="Program.cs" />
-    <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="TypePrinter.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="App.config" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\NBTModel\NBTModel.csproj">
-      <Project>{20d7cba3-5b6d-40b0-8d28-4c9a58e4ffbc}</Project>
-      <Name>NBTModel</Name>
-    </ProjectReference>
-  </ItemGroup>
-  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
-       Other similar extension points exist, see Microsoft.Common.targets.
-  <Target Name="BeforeBuild">
-  </Target>
-  <Target Name="AfterBuild">
-  </Target>
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    NBTUtil — консольный инструмент NBTExplorer (печать тега/дерева, типы, JSON-экспорт,
+    setvalue/setlist). Он же — headless-проверка модели NBTModel без какого-либо UI.
+    Порт с легаси non-SDK csproj (TargetFrameworkVersion = v2.0, ToolsVersion 12) на SDK-style.
+    Исходники не правились: 12 .cs на диске = 12 легаси <Compile Include> (ConsoleOptions.cs,
+    ConsoleRunner.cs, Program.cs, TypePrinter.cs, NDesk\Options.cs, Ops\{Console,Edit,Json,Print,
+    PrintTree,SetList}Operation.cs, Properties\AssemblyInfo.cs) — их подбирает SDK-глоб.
+    Финальные факты — report.md §1/§2/§4.
   -->
-  <Target Name="AfterBuild">
-    <ItemGroup>
-      <Staging Include="$(OutputPath)\**\*.dll" />
-      <Staging Include="$(OutputPath)\**\*.exe" />
-      <Staging Include="$(OutputPath)\**\*.exe.config" />
-    </ItemGroup>
-    <Copy SourceFiles="@(Staging)" DestinationFolder="..\Staging\%(RecursiveDir)" />
-  </Target>
+
+  <PropertyGroup>
+    <!--
+      Единственный TFM — net8.0: это desktop/CI-инструмент, Android-сборка ему не нужна
+      (на Android JSON-экспорт делает сам NBTExplorer.Android поверх модели). Модель подключается
+      как ProjectReference и для net8.0 берёт из неё net8.0-flavor.
+    -->
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>NBTUtil</AssemblyName>
+    <RootNamespace>NBTUtil</RootNamespace>
+    <!--
+      GenerateAssemblyInfo=false — легаси Properties\AssemblyInfo.cs компилируется как есть и сам
+      задаёт AssemblyTitle/Description/Product/Copyright/ComVisible(false)/Guid и
+      AssemblyVersion=AssemblyFileVersion=1.0.1.0. SDK-генерация атрибутов поверх него дала бы
+      CS0579 (повтор AssemblyVersion/AssemblyTitle/…), поэтому AssemblyVersion/FileVersion/Version
+      в этом csproj СОЗНАТЕЛЬНО НЕ ДУБЛИРУЮТСЯ (тот же приём, что в NBTModel.csproj — report.md §6).
+    -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!--
+      Подавленные предупреждения — ТОЛЬКО легаси-квирки вендорного кода NDesk.Options
+      (NDesk\Options.cs, вендор в репозитории; исходники не правим, поведение CLI не меняется).
+      Найден на первой чистой сборке (bin/obj удалены): ровно 3 предупреждения, все в одном классе
+      OptionException — собственного кода в списке нет:
+      SYSLIB0003 ×2 — NDesk\Options.cs:501 (колонки 10 и 29): атрибут
+                     [SecurityPermission(SecurityAction.LinkDemand, SerializationFormatter = true)]
+                     у OptionException.GetObjectData. Code Access Security (CAS) в .NET Core/8
+                     не поддерживается и рантайком не исполняется, поэтому сам атрибут и SecurityAction
+                     помечены obsolete. LinkDemand в net8.0 не имеет эффекта — атрибут безвреден,
+                     удалять его в вендоре нельзя (правим только csproj).
+      CS0672  ×1  — NDesk\Options.cs:502: OptionException.GetObjectData(SerializationInfo, StreamingContext)
+                     переопределяет устаревший Exception.GetObjectData. Это тот же легаси-путь бинарной
+                     сериализации исключений, что уже разобран для Substrate/NBTModel (global-подавление
+                     SYSLIB0051); в net8.0 бинарная сериализация выведена, метод недостижим, но публичный
+                     API легаси-исключения сохраняется как есть.
+      Global-подавления (CS1591, NU1900, SYSLIB0011, SYSLIB0051, CA1416) приходят из Directory.Build.props;
+      здесь добавлены только project-scoped CS-коды, специфичные для NBTUtil.
+    -->
+    <NoWarn>$(NoWarn);SYSLIB0003;CS0672</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Заменило легаси <Reference Include="Substrate"><HintPath>..\References\Substrate.dll</HintPath></Reference>:
+      бинарь References\Substrate.dll собран под net2.0 и ссылкой на net8.0-проект быть не может
+      (ошибка NU1201/NETSDK). Модель NBTModel.csproj уже ссылается на Substrate.csproj через
+      ProjectReference, поэтому отдельная ссылка на Substrate в NBTUtil НЕ НУЖНА и не добавляется:
+      Substrate.dll приходит транзитивно (проверка — NBTUtil.deps.json и состав bin\Release\net8.0\,
+      report.md §2/§4). PackageReference'ов нет: и модель, и Substrate self-contained.
+    -->
+    <ProjectReference Include="..\NBTModel\NBTModel.csproj" />
+  </ItemGroup>
+
+  <!--
+    Удалено из легаси csproj без замены:
+      <Reference Include="System" />, <Reference Include="System.Data" />, <Reference Include="System.Xml" />.
+    В SDK-style ссылки на shared framework (System.Runtime/System.Console/System.IO/**System.Data.dll**
+    и **System.Xml.dll** в его составе) подключает автоматически Microsoft.NET.Sdk, поэтому явных
+    ссылок нет. Обоснование по System.Data/System.Xml: grep по всем 12 исходникам NBTUtil
+    (`System\.Data|System\.Xml|DataSet|DataTable|XmlDocument|XmlElement|XmlReader|XmlWriter|XmlSerializer`)
+    — 0 вхождений, то есть ссылки были добавлены шаблоном Visual Studio и мёртвые (тот же разбор,
+    что для NBTModel — report.md §1).
+    Удалён и легаси <Target Name="AfterBuild"> с копированием выходных dll/exe в ..\Staging:
+    он заточен под легаси-раскладку bin\Release\ без подкаталога TFM и под легаси-сборку desktop-стека;
+    в SDK-style артефакты идут в bin\<cfg>\net8.0\ (Staging в репозитории остаётся gitignored).
+    Файл App.config (<startup><supportedRuntime version="v2.0.50727"/></startup>) остаётся в
+    репозитории как легаси-наследие, но в csproj НИЧЕМ не подключается: для net8.0 механизм
+    app.config не применяется (конфигуляцию рантайма даёт генерируемый NBTUtil.runtimeconfig.json).
+  -->
+
 </Project>
