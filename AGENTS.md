@@ -26,8 +26,9 @@
 Всегда использовать **CONTINUABLE** субагентов (`run_in_background: true`). НИКОГДА не использовать ONE-SHOT субагентов. Субагенты запускать **последовательно, без параллельных задач**.
 
 - Одна задача на субагента, спецификация самодостаточная (точные пути, список файлов, ожидаемые команды/результаты).
-- Координатор **не имплементит** — только read-only разведка (чтение кода, поиск, проверка окружения).
-- Субагенты (sandbox `workspace-write`, без эскалации) не запускают исполняемые файлы и не ставят пакеты — **вся сборка, `dotnet`, `aapt`, `adb`, `sdkmanager` и сетевые команды — на стороне координатора**.
+- Координатор **не имплементит** — только read-only разведка (чтение кода, поиск), установка/проверка тулчейна, сборка-верификация артефактов (APK, `aapt`, `adb`), коммиты.
+- Субагентам разрешено **собирать код внутри workspace**: `. .\scripts\env.ps1` затем `dotnet build … -m:1 -nr:false` (иначе многоузловой MSBuild молча умирает). Запрещено: установка тулчейна, скачивание пакетов, любая запись вне workspace, `git commit/push`.
+- Сборочные ошибки, требующие сетевой установки пакетов или записи вне workspace, возвращаются координатору.
 - Каждой задаче — явный чек-лист приёмки в конце промпта.
 
 ## Engineering principles
@@ -99,7 +100,7 @@ dotnet test Tests/NBTModel.Tests/NBTModel.Tests.csproj -c Release -m:1 -nr:false
 - Проекты (as-is): `NBTExplorer` (net2.0, WinExe, WinForms, `WINDOWS`-константы), `NBTModel` (net2.0, Library, namespace `NBTExplorer.Model`), `NBTUtil` (net2.0, console, NDesk.Options), `NBTExplorer.Installer` (WiX), `NBTExplorer/NBTExplorerMac.csproj` (MonoMac, в solution не подключён).
 - `NBTModel` не содержит WinForms/GDI/P-Invoke: платформенные зависимости вынесены в делегаты `NBTModel.Interop.FormRegistry` и интерфейс `INbtClipboardController` — модель переносится на Android без правок UI-кода.
 - Единственные `#if WINDOWS` в модели — 4 файла: `TagByteArrayDataNode.cs`, `TagIntArrayDataNode.cs`, `TagShortArrayDataNode.cs`, `TagLongArrayDataNode.cs` (`CanEditNode`: true только при `WINDOWS`, потому что desktop-редактор массивов — hex-диалог).
-- Substrate master использует `System.Drawing` только в `SubstrateCS/Source/Data/Map*.cs`/`ImportExport` — эти файлы не нужны NBTModel и исключаются из `net8.0`-сборки.
+- Substrate использует `System.Drawing` ровно в одном файле — `Substrate/Source/Data/MapConverter.cs` (карты мира → bitmap). Он исключён из `net8.0`-сборки `Substrate/Substrate.csproj`; остальной кластер `Substrate.Data.Map*` компилируется и присутствует в dll. `NBTModel`/`NBTUtil` `Substrate.Data` не используют (состав и исключения — `report.md` §2).
 
 ## Root allowlist
 

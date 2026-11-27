@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Substrate — vendored-исходники NBT/Minecraft-библиотеки (MIT, github.com/minecraft-dotnet/Substrate,
+    commit d8438bc3bc2540ad0551a48bd710b58ba2ebe375) вместо бинаря References\Substrate.dll (net2.0).
+    Состав компилируемых файлов = эталонный список из legacy\Substrate (NET2).csproj, кроме legacy\** и
+    файлов, требующих System.Drawing/GDI (недоступен на net8.0-android). Подробный список — report.md §2.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Substrate</AssemblyName>
+    <RootNamespace>Substrate</RootNamespace>
+    <!-- Версия vendored-пакета Substrate (легаси AssemblyVersion/AssemblyFileVersion = 1.3.9.0) -->
+    <Version>1.3.9</Version>
+    <AssemblyVersion>1.3.9.0</AssemblyVersion>
+    <FileVersion>1.3.9.0</FileVersion>
+    <Description>Vendored Substrate (MIT) ported to net8.0 for NBTExplorer-apk</Description>
+    <!--
+      Квирки vendored-легаси (исходники не правим):
+      CS0108 — IRegion повторно объявляет GetChunkRef/CreateChunk, уже объявленные в IChunkContainer
+               (идентичные сигнатуры, намеренное hiding в upstream);
+      CS0649 — поле TagEventArgs._parent в NbtVerifier.cs никогда не присваивается (мёртвое поле upstream).
+    -->
+    <NoWarn>$(NoWarn);CS0108;CS0649</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- legacy\** — оригинальные net2.0 AssemblyInfo.cs и Substrate (NET2).csproj:
+         AssemblyInfo.cs дал бы дубли атрибутов сборки (CS0579) к генерируемым SDK. -->
+    <Compile Remove="legacy\**\*.cs" />
+    <None Include="legacy\**\*.*" />
+
+    <!-- System.Drawing/GDI недоступен в net8.0 без пакета System.Drawing.Common (вне offline-пакетов),
+         и на net8.0-android не поддерживается вовсе. Единственный файл Substrate, использующий GDI, —
+         конвертер цвета/пикселей карт мира (MapConverter), NBTExplorer его не вызывает. -->
+    <Compile Remove="Source\Data\MapConverter.cs" />
+    <None Include="Source\Data\MapConverter.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,45 @@
+<Project>
+
+  <!--
+    Directory.Build.props — общие свойства всех проектов репозитория NBTExplorer-apk.
+    Финальные факты по тулчейну и обязательным Android-свойствам — report.md §5.
+  -->
+
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!--
+      CS1591 — легаси-исходники Substrate/NBTModel без XML-комментариев;
+      NU1900  — офлайн-среда: NuGet не может получить данные об уязвимостях (report.md §6);
+      SYSLIB0011 — легаси-атрибуты сериализации (System.Runtime.Serialization, BinaryFormatter-era);
+      SYSLIB0051 — сериализационные ctor'ы (SerializationInfo, StreamingContext) в классах исключений
+                  Substrate/NBTModel: бинарная сериализация в net8.0 выведена, но сами ctor'ы оставлены
+                  как есть, чтобы не менять публичный API легаси-исключений (report.md §2);
+      CA1416  — platform-compatibility: платформенные API в кросс-платформенных проектах
+                (desktop-специфика в NBTExplorer остаётся в net8.0-windows).
+    -->
+    <NoWarn>$(NoWarn);CS1591;NU1900;SYSLIB0011;SYSLIB0051;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    Свойства, критичные именно для net8.0-android (report.md §5): без них сборка APK падает
+    с XAACD7019 UnauthorizedAccessException на debug-keystore (путь в %LOCALAPPDATA%\Xamarin,
+    запись вне workspace запрещена) и с ошибками поиска Android SDK / JDK.
+    Условие не должно влиять на не-Android проекты. Directory.Build.props вычисляется ДО тела
+    проекта, поэтому $(TargetFramework) здесь ещё пуст для обычного `dotnet build` — условие
+    покрывает и явный `-f net*-android` (global property), и multi-targeting, и каталог Android-проекта.
+  -->
+  <PropertyGroup Condition=" $([System.String]::Copy('$(TargetFramework)').Contains('-android')) Or $([System.String]::Copy('$(TargetFrameworks)').Contains('-android')) Or $([System.String]::Copy('$(MSBuildProjectDirectory)').Contains('NBTExplorer.Android')) ">
+    <AndroidSdkDirectory>$(MSBuildThisFileDirectory).tools\android-sdk</AndroidSdkDirectory>
+    <JavaSdkDirectory>C:\Program Files\Java\jdk-17</JavaSdkDirectory>
+    <AppSettingsDirectory>$(MSBuildThisFileDirectory).tools\dotnet8\.android-appdata</AppSettingsDirectory>
+  </PropertyGroup>
+
+</Project>
