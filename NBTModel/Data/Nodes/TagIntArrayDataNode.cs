@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Substrate.Nbt;
 
 namespace NBTExplorer.Model
@@ -16,7 +16,7 @@ namespace NBTExplorer.Model
 
         public override bool CanEditNode
         {
-#if WINDOWS
+#if WINDOWS || ANDROID // NBTExplorer-apk port: Android тоже имеет hex-редактор массивов тегов
             get { return true; }
 #else
             get { return false; }

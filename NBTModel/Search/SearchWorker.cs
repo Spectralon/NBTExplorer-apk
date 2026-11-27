@@ -1,11 +1,17 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using NBTExplorer.Model;
 
+// NBTExplorer-apk port: перенесено из NBTExplorer\SearchWorker.cs (платформо-независимый механизм
+// поиска: IEnumerator<DataNode>-обход дерева, прогресс, отмена, callbacks), чтобы десктоп и Android
+// использовали один код. namespace намеренно остался `NBTExplorer`, а не `NBTExplorer.Model`:
+// desktop-потребители (NBTExplorer\Windows\MainForm.cs, Windows\SearchStateWin.cs, Windows\FindReplace.cs)
+// видят эти типы из своего namespace без изменений. Видимость internal → public, потому что типы
+// теперь в отдельной сборке NBTModel. Логика не менялась.
 namespace NBTExplorer
 {
-    internal interface ISearchState
+    public interface ISearchState
     {
         DataNode RootNode { get; set; }
 
@@ -23,7 +29,7 @@ namespace NBTExplorer
         bool TestNode (DataNode node);
     }
 
-    internal abstract class NameValueSearchState : ISearchState
+    public abstract class NameValueSearchState : ISearchState
     {
         public virtual string SearchName { get; set; }
         public virtual string SearchValue { get; set; }
@@ -69,7 +75,7 @@ namespace NBTExplorer
         }
     }
 
-    internal class SearchWorker
+    public class SearchWorker
     {
         private ISearchState _state;
         private bool _cancel;
