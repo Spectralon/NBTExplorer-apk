@@ -5,18 +5,15 @@ VisualStudioVersion = 14.0.23107.0
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NBTExplorer", "NBTExplorer\NBTExplorer.csproj", "{8A458245-8176-4599-95CD-3CA39F2435CE}"
 EndProject
-Project("{930C7802-8A8C-48F9-8165-68863BCCD9DD}") = "NBTExplorer.Installer", "NBTExplorer.Installer\NBTExplorer.Installer.wixproj", "{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}"
-	ProjectSection(ProjectDependencies) = postProject
-		{8A458245-8176-4599-95CD-3CA39F2435CE} = {8A458245-8176-4599-95CD-3CA39F2435CE}
-		{20D7CBA3-5B6D-40B0-8D28-4C9A58E4FFBC} = {20D7CBA3-5B6D-40B0-8D28-4C9A58E4FFBC}
-		{BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF} = {BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF}
-	EndProjectSection
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NBTUtil", "NBTUtil\NBTUtil.csproj", "{BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NBTModel", "NBTModel\NBTModel.csproj", "{20D7CBA3-5B6D-40B0-8D28-4C9A58E4FFBC}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Substrate", "Substrate\Substrate.csproj", "{4CBF05A0-F7D6-4CE5-AC4F-AD8AB8D79911}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{2238712B-8303-4BFF-8C9E-58C96B66ED2D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NBTModel.Tests", "Tests\NBTModel.Tests\NBTModel.Tests.csproj", "{1A8AED52-4722-4449-B917-20A986A75357}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -49,21 +46,6 @@ Global
 		{8A458245-8176-4599-95CD-3CA39F2435CE}.Release|Mixed Platforms.Build.0 = Release|Any CPU
 		{8A458245-8176-4599-95CD-3CA39F2435CE}.Release|x86.ActiveCfg = Release|x86
 		{8A458245-8176-4599-95CD-3CA39F2435CE}.Release|x86.Build.0 = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.AppStore|Any CPU.ActiveCfg = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.AppStore|Mixed Platforms.ActiveCfg = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.AppStore|Mixed Platforms.Build.0 = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.AppStore|x86.ActiveCfg = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.AppStore|x86.Build.0 = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Debug|Any CPU.ActiveCfg = Debug|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Debug|Mixed Platforms.ActiveCfg = Debug|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Debug|Mixed Platforms.Build.0 = Debug|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Debug|x86.ActiveCfg = Debug|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Debug|x86.Build.0 = Debug|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Release|Any CPU.ActiveCfg = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Release|Mixed Platforms.ActiveCfg = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Release|Mixed Platforms.Build.0 = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Release|x86.ActiveCfg = Release|x86
-		{A1566071-7CBB-4C54-AAE1-4B81B7715DB3}.Release|x86.Build.0 = Release|x86
 		{BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF}.AppStore|Any CPU.ActiveCfg = Release|Any CPU
 		{BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF}.AppStore|Any CPU.Build.0 = Release|Any CPU
 		{BD90EED5-97B9-47D5-AFEA-C2C0D0E59FCF}.AppStore|Mixed Platforms.ActiveCfg = Release|Any CPU
@@ -113,11 +95,32 @@ Global
 		{4CBF05A0-F7D6-4CE5-AC4F-AD8AB8D79911}.Release|Mixed Platforms.Build.0 = Release|Any CPU
 		{4CBF05A0-F7D6-4CE5-AC4F-AD8AB8D79911}.Release|x86.ActiveCfg = Release|Any CPU
 		{4CBF05A0-F7D6-4CE5-AC4F-AD8AB8D79911}.Release|x86.Build.0 = Release|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.AppStore|Any CPU.ActiveCfg = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.AppStore|Any CPU.Build.0 = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.AppStore|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.AppStore|Mixed Platforms.Build.0 = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.AppStore|x86.ActiveCfg = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.AppStore|x86.Build.0 = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Debug|x86.Build.0 = Debug|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Release|x86.ActiveCfg = Release|Any CPU
+		{1A8AED52-4722-4449-B917-20A986A75357}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(MonoDevelopProperties) = preSolution
 		StartupItem = NBTExplorerMac.csproj
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{1A8AED52-4722-4449-B917-20A986A75357} = {2238712B-8303-4BFF-8C9E-58C96B66ED2D}
 	EndGlobalSection
 EndGlobal
