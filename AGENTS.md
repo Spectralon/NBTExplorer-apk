@@ -73,6 +73,10 @@ dotnet publish NBTExplorer.Android/NBTExplorer.Android.csproj -c Release -f net8
 & "$env:ANDROID_HOME\platform-tools\adb.exe" install -r dist\apk\NBTExplorer.apk
 & "$env:ANDROID_HOME\platform-tools\adb.exe" logcat -d -s NBTExplorer
 
+# Извлечение иконок дерева/правил из легаси imageList1 (активы уже в репозитории; пересоздавать только при смене иконок)
+dotnet build scripts\verify\IconExtract\IconExtract.csproj -c Release -m:1 -nr:false
+.\scripts\verify\IconExtract\bin\Release\net8.0-windows\IconExtract.exe Release
+
 # Автотесты модели (свой мини-раннер, без NuGet и без `dotnet test`)
 .\Tests\run.ps1                     # сборка + полный прогон; exit code = код прогона
 .\Tests\run.ps1 -Filter Region      # только RegionFileTests

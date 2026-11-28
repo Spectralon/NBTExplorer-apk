@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    IconExtract — инструмент координатора: извлекает растровые слоты легаси `imageList1`
+    из WinForms-.resx десктопа в PNG-файлы для Android-ресурсов.
+
+    Зачем: иконки ДЕРЕВА тегов в десктопе лежат не в PNG-каталоге `NBTExplorer/Resources/`,
+    а в бинарном потоке `imageList1.ImageStream` (единственный BinaryFormatter-объект с
+    изображениями в `.resx`) — см. report.md §3 (карта слотов) и §6 (BinaryFormatter/MSB3825).
+    Поэтому без десериализации потока иконки для Android получить невозможно.
+
+    Запуск (из корня репозитория, после `. .\scripts\env.ps1`):
+      dotnet build scripts\verify\IconExtract\IconExtract.csproj -c Release -m:1 -nr:false
+      .\scripts\verify\IconExtract\bin\Release\net8.0-windows\IconExtract.exe [Release|Debug] [каталог_назначения]
+    По умолчанию: конфигурация `Release`, назначение `NBTExplorer.Android\Resources\drawable`.
+    Источник изображений — СКОМПИЛИРОВАННЫЕ ресурсы собранного десктопа
+    (`NBTExplorer\bin\<cfg>\net8.0-windows\NBTExplorer.dll`), поэтому сначала нужна сборка
+    solution; исходные `.resx` на .NET 8 читаются только с переназначением версии сборки
+    `System.Windows.Forms, Version=2.0.0.0`, а скомпилированный `.resources` резолвится на
+    WinForms 8 — тот же путь, что у рабочего десктопа (report.md §6).
+    Имена файлов: `<префикс>_<индекс:00>_<имя_слота>.png` (`tree_*`, `rule_*`); имена слотов
+    берутся из `*.Designer.cs` форм (у `ImageList.ImageCollection` публичного геттера имени
+    нет, только `SetName(int, string)`). Индекс в имени сохраняет нумерацию слотов десктопа,
+    чтобы перенос таблицы `NodeTreeController.InitializeIconRegistry` (report.md §3) был
+    один в один. Машинный список результатов — `dist\icons\manifest.tsv` (gitignored).
+    Десктоп как GUI не запускается: `Program.ProcessException` в headless-сессии показал бы
+    невыводимый модальный MessageBox (report.md §6).
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>IconExtract</AssemblyName>
+    <RootNamespace>IconExtract</RootNamespace>
+    <!-- Легаси ImageStream сериализован BinaryFormatter — без switch не десериализуется. -->
+    <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>
