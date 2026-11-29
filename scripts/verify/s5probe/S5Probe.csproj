@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    S5-зонд (gitignored, живёт в .tmp\s5probe). Проверка собранного десктопа БЕЗ запуска GUI:
+    загрузка NBTExplorer.dll через Assembly.LoadFrom + рефлексия.
+    Обязателен net8.0-windows + UseWindowsForms (типы System.Drawing/WinForms нужны самому зонду)
+    и EnableUnsafeBinaryFormatterSerialization=true — иначе зонд не сможет десериализовать
+    imageList1.ImageStream из легаси .resx загруженной сборки.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>S5Probe</AssemblyName>
+    <RootNamespace>S5Probe</RootNamespace>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
+    <NoWarn>$(NoWarn);CA1416;MSB3825;SYSLIB0011;SYSLIB0050</NoWarn>
+  </PropertyGroup>
+
+</Project>

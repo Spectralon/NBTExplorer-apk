@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <StartupObject>Probe3</StartupObject>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Substrate">
+      <HintPath>..\..\..\NBTUtil\bin\Release\net8.0\Substrate.dll</HintPath>
+    </Reference>
+    <Reference Include="NBTModel">
+      <HintPath>..\..\..\NBTUtil\bin\Release\net8.0\NBTModel.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

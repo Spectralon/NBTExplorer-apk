@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд UI-логики Android-приложения (вне solution; в сборку продукта не входит).
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта (NbtDocumentOpener.cs, NbtProbeLog.cs)
+    в net8.0-консоль с заглушкой `Android.Util.Log` (Stub.cs), чтобы прогнать реальный путь
+    открытия документа и expects для смоука на AVD без устройства.
+    ОГРАНИЧЕНИЕ: обход плоского списка и авто-раскрытие в Program.cs — ДОСЛОВНЫЕ КОПИИ
+    алгоритмов NbtTreeAdapter.cs / MainActivity.cs, они обязаны совручиваться вручную при
+    правке адаптера (control за совпадением — сверка `NBTE-TREE` на AVD с выводами зонда).
+    Пути внутри Program.cs отсчитываются от корня репозитория (ищется NBTExplorer.sln).
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s7probe</AssemblyName>
+    <RootNamespace>S7Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtDocumentOpener.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+  </ItemGroup>
+
+</Project>

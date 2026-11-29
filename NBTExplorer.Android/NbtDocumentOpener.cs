@@ -54,10 +54,8 @@ namespace NBTExplorer.Android
         {
             DocumentOpenResult result = new DocumentOpenResult () { FilePath = path ?? "" };
 
-            if (string.IsNullOrEmpty (path)) {
-                result.Error = "empty path";
-                return result;
-            }
+            if (string.IsNullOrEmpty (path))
+                return Fail (result, "empty path");
 
             try {
                 if (Directory.Exists (path)) {
@@ -70,14 +68,11 @@ namespace NBTExplorer.Android
                     if (result.Node == null)
                         result.Node = NbtFileDataNode.TryCreateFrom (path);
                 } else {
-                    result.Error = "path not found";
-                    return result;
+                    return Fail (result, "path not found");
                 }
 
-                if (result.Node == null) {
-                    result.Error = "no NBT reader for this file";
-                    return result;
-                }
+                if (result.Node == null)
+                    return Fail (result, "no NBT reader for this file");
 
                 // Ленивое чтение: список детей появляется только после Expand() (report.md §6,
                 // NbtFileDataNode.NodeDisplay до Expand() = только имя файла).
@@ -95,6 +90,21 @@ namespace NBTExplorer.Android
             if (!result.IsSuccess)
                 NbtProbeLog.Failure (path, result.Error);
 
+            return result;
+        }
+
+        // Единая точка отказа: фиксируем ошибку в результате И ПЕЧАТАЕМ NBTE-FAIL.
+        // Починка подтверждённой ловушки S6 (report.md §6 — «NBTE-FAIL не печатается для трёх ранних
+        // return в NbtDocumentOpener.Open»): раньше `NbtProbeLog.Failure` стоял только в конце метода,
+        // поэтому три ранних выхода — `empty path` (строка 58), `path not found` (строка 71) и
+        // `no NBT reader for this file` (строка 75) — уходили из метода без строки лога. Теперь лог
+        // идёт на КАЖДОМ выходе с ошибкой, включая исключение из try (строки 90-91).
+        // Формат строки не менялся: `NBTE-FAIL <путь> error=<текст>`; для `empty path` путь пустой,
+        // то есть в логе фактически `NBTE-FAIL  error=empty path` (два пробела после маркера).
+        private static DocumentOpenResult Fail (DocumentOpenResult result, string error)
+        {
+            result.Error = error;
+            NbtProbeLog.Failure (result.FilePath, error);
             return result;
         }
 
@@ -161,6 +171,10 @@ namespace NBTExplorer.Android
                 }
 
                 if (child is TagCompoundDataNode) {
+                    // ПОБОЧНЫЙ ЭФФЕКТ для режима дерева (фаза S7): здесь раскрывается compound `Data`,
+                    // поэтому первый же плоский список level.dat содержит 38 строк
+                    // (корень-файл + `Data` + 36 тегов), а не 2. Счётчик `rootChildren` без этого
+                    // раскрытия был бы недостижим.
                     child.Expand ();
                     return child;
                 }
