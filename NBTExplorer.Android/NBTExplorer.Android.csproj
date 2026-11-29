@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Android-приложение NBTExplorer: net8.0-android, только фреймворковые виджеты Mono.Android /
+    Android.Widget (без AndroidX/AppCompat — NuGet внутри задач недоступен, report.md §3).
+    Параметры продукта зафиксированы в report.md §3/AGENTS.md.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+
+    <!--
+      AssemblyName/RootNamespace БЕЗ дефисов: генерируемый `__Microsoft.Android.Resource.Designer.cs`
+      подставляет имя сборки в `namespace`, и дефис даёт каскад CS0116/CS1514 в сгенерированном файле
+      (report.md §6).
+      ВНИМАНИЕ: RootNamespace `NBTExplorer.Android` означает, что внутри namespace NBTExplorer.Android
+      идентификатор `Android` разрешается во вложенное пространство имён, а не в global::Android.
+      Поэтому весь код проекта использует только коротких имена из `using`-директив уровня файла
+      (aliases вместо `Android.OS.…`), иначе CS0234 (report.md §6).
+    -->
+    <RootNamespace>NBTExplorer.Android</RootNamespace>
+    <AssemblyName>NBTExplorer.Android</AssemblyName>
+
+    <SupportedOSPlatformVersion>21</SupportedOSPlatformVersion>
+
+    <!-- Параметры продукта: package/applicationId, версия, label (label — в манифесте/@string/app_name) -->
+    <ApplicationId>ru.specter.nbtexplorerapk</ApplicationId>
+    <ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>110</ApplicationVersion>
+
+    <!--
+      Своего легаси Properties/AssemblyInfo.cs в этом проекте нет, поэтому стандартная генерация
+      AssemblyInfo включеная (GenerateAssemblyInfo=true — значение по умолчанию, указано явно).
+      Версии сборки задаются свойствами ApplicationDisplayVersion/ApplicationVersion выше, НЕ дублировать Version/AssemblyVersion.
+    -->
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+
+    <IsPackable>false</IsPackable>
+    <AndroidManifest>Properties\AndroidManifest.xml</AndroidManifest>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+
+    <!--
+      Иконка приложения задаётся ОДНИМ способом — в манифесте (`android:icon="@drawable/ic_launcher"`),
+      а НЕ атрибутом `[Application(Icon = "@drawable/ic_launcher")]`. Обоснование: и атрибут, и манифест
+      пишут один и тот же атрибут итогового merged-манифеста; манифест выбран потому, что рядом с ним
+      лежат разрешения и `requestLegacyExternalStorage` — все параметры продукта в одном файле
+      (report.md §3). Дублирование в `[Application]` дало бы конфликт значений при слиянии.
+      Свойство `<ApplicationIcon>` (десктопный .ico) в Android-проекте не используется.
+    -->
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!--
+      CA1422 — единственный источник предупреждений в этом проекте: вызов `Activity.OnBackPressed()`
+      помечен в привязке Mono.Android как устаревший с Android 33 (замена — `OnBackInvokedCallback`,
+      которая требует AndroidX/`androidx.window`; фреймворковый `Android.App.Activity` без AndroidX
+      обрабатывает «назад» только через OnBackPressed). Обработка Back → родительский каталог обязательна
+      по ТЗ, поэтому предупреждение погашено ТОЛЬКО в этом проекте (глобально NoWarn не расширяется).
+    -->
+    <NoWarn>$(NoWarn);CA1422</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Единственная зависимость: платформо-независимая модель (Substrate приходит транзитивно).
+         PackageReference здесь быть НЕ ДОЛЖНО — офлайн-кэш NuGet в workspace не содержит AndroidX (report.md §3). -->
+    <ProjectReference Include="..\NBTModel\NBTModel.csproj" />
+  </ItemGroup>
+
+</Project>

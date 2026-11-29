@@ -15,6 +15,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{2238712B
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NBTModel.Tests", "Tests\NBTModel.Tests\NBTModel.Tests.csproj", "{1A8AED52-4722-4449-B917-20A986A75357}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NBTExplorer.Android", "NBTExplorer.Android\NBTExplorer.Android.csproj", "{9AD260B7-106F-44A7-A6A4-11C37F9E9737}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		AppStore|Any CPU = AppStore|Any CPU
@@ -113,6 +115,24 @@ Global
 		{1A8AED52-4722-4449-B917-20A986A75357}.Release|Mixed Platforms.Build.0 = Release|Any CPU
 		{1A8AED52-4722-4449-B917-20A986A75357}.Release|x86.ActiveCfg = Release|Any CPU
 		{1A8AED52-4722-4449-B917-20A986A75357}.Release|x86.Build.0 = Release|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.AppStore|Any CPU.ActiveCfg = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.AppStore|Any CPU.Build.0 = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.AppStore|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.AppStore|Mixed Platforms.Build.0 = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.AppStore|x86.ActiveCfg = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.AppStore|x86.Build.0 = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Debug|x86.Build.0 = Debug|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Release|x86.ActiveCfg = Release|Any CPU
+		{9AD260B7-106F-44A7-A6A4-11C37F9E9737}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

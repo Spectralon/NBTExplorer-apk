@@ -11,6 +11,8 @@
 #   .\scripts\emulator.ps1 -Probe       # статус devices/boot_completed/abi
 #   .\scripts\emulator.ps1 -Stage       # залить фикстуры в /sdcard/Download/NBTExplorerTest
 #   .\scripts\emulator.ps1 -Kill        # остановить эмулятор
+#   .\scripts\emulator.ps1 -Repair      # убить процессы qemu и снести overlay/лока AVD
+#                                      # (лечит зависший навсегда `emulator-5554 offline`)
 #
 # Местный образ платформы: `sdkmanager`/`avdmanager` пишут вне workspace, поэтому
 # системные образы берутся из системного SDK; `platforms/android-34` из
@@ -20,13 +22,18 @@
 # (текстовый конвейер портит бинарь). Снимки экрана делать так:
 #   adb -s emulator-5554 shell screencap -p /sdcard/x.png
 #   adb -s emulator-5554 pull /sdcard/x.png .tmp\x.png
+#
+# PITFALL: запуск эмулятора НЕ из этого скрипта без поднятого adb-сервера даёт
+# в логе `ERROR | Unable to connect to adb daemon on port: 5037`.
 
 [CmdletBinding()]
 param(
   [switch]$Create,
   [switch]$Probe,
   [switch]$Stage,
-  [switch]$Kill
+  [switch]$Kill,
+  [switch]$Wipe,
+  [switch]$Repair
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,6 +78,28 @@ if ($Kill) {
   exit 0
 }
 
+if ($Repair) {
+  # «Мёртвый» гость (умер вместе с деревом процесса job'а) оставляет в
+  # .tools\avd\nbte.avd overlay-снапшоты и лока; следующий запуск тогда
+  # зависает навсегда в `emulator-5554 offline`. Снести их и поднять adb-сервер.
+  $procs = Get-Process | Where-Object { $_.Name -like 'qemu-system*' -or $_.Name -eq 'emulator' }
+  foreach ($q in $procs) { "kill pid=$($q.Id) name=$($q.Name)"; Stop-Process -Id $q.Id -Force }
+  if ($procs) { Start-Sleep -Seconds 3 }
+  $avdDir = Join-Path $ws ".tools\avd\$avdName.avd"
+  if (Test-Path -LiteralPath $avdDir) {
+    foreach ($f in Get-ChildItem -LiteralPath $avdDir -Force) {
+      if ($f.Name -like '*.qcow2' -or $f.Name -like '*.lock' -or $f.Name -eq 'read-snapshot.txt') {
+        "remove $($f.Name)"
+        if ($f.PSIsContainer) { Remove-Item -LiteralPath $f.FullName -Recurse -Force }
+        else { Remove-Item -LiteralPath $f.FullName -Force }
+      }
+    }
+  }
+  & $adb start-server 2>&1
+  & $adb devices
+  exit 0
+}
+
 if ($Probe) {
   & $adb devices
   foreach ($p in 'sys.boot_completed', 'init.svc.zygote', 'ro.build.version.sdk', 'ro.product.cpu.abi') {
@@ -83,19 +112,21 @@ if ($Probe) {
 if ($Stage) {
   $root = Join-Path $ws 'Tests\Fixtures\Substrate.Tests'
   & $adb -s $deviceSerial shell 'mkdir -p /sdcard/Download/NBTExplorerTest/region'
-  foreach ($f in @(
-      (Join-Path $root '1_8_3-survival\level.dat'),
-      (Join-Path $root '1_7_10-survival\region\r.0.0.mca'))) {
-    & $adb -s $deviceSerial push $f "/sdcard/Download/NBTExplorerTest/$(Split-Path -Leaf $f)"
-  }
+  # level.dat в корне каталога, r.0.0.mca — строго в region/ (иначе легаси-маска
+  # RegionFileDataNode не срабатывает по пути гостя).
+  & $adb -s $deviceSerial push (Join-Path $root '1_8_3-survival\level.dat') /sdcard/Download/NBTExplorerTest/level.dat
+  & $adb -s $deviceSerial push (Join-Path $root '1_7_10-survival\region\r.0.0.mca') /sdcard/Download/NBTExplorerTest/region/r.0.0.mca
+  & $adb -s $deviceSerial shell 'rm -f /sdcard/Download/NBTExplorerTest/r.0.0.mca'
   & $adb -s $deviceSerial shell 'ls -l /sdcard/Download/NBTExplorerTest'
   exit 0
 }
 
 # Запуск фоновым процессом (не блокируя оболочку; держать как background-job)
+& $adb start-server 2>&1 | Out-Null   # эмулятор иначе пишет "Unable to connect to adb daemon"
 $psi = [System.Diagnostics.ProcessStartInfo]::new()
 $psi.FileName = $emu
-$psi.Arguments = "-avd $avdName -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 3072 -cores 2 -accel on"
+${wipe} = if ($Wipe) { "-wipe-data" } else { "" }
+$psi.Arguments = "-avd $avdName -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot ${wipe} -memory 3072 -cores 2 -accel on"
 $psi.WorkingDirectory = $ws
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Единственная строка интерфейса первой фазы: label приложения (ссылается [Activity(Label = "@string/app_name")]). -->
+  <string name="app_name">NBTExplorer</string>
+</resources>

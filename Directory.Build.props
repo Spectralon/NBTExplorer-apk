@@ -21,6 +21,18 @@
       (PE TimeDateStamp/MVID — report.md §6): там сверять размер + API/IL.
     -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!--
+      Второй, независимый канал попадания git-ревизии в артефакт: SDK (Microsoft.Build.Tasks.Git)
+      прокидывает компилятору SourceLink/SourceRevisionId, и коммит HEAD-`sha` плюс URL репозитория
+      встраиваются в portable-PDB (проверено: в Substrate.pdb ищется `github` и полный sha HEAD —
+      найдено; в dll — нет, но хеш dll от этого тоже меняется). Следствие: хеши ЧИСТОЙ сборки
+      одного и того же дерева различаются после каждого коммита. Отключение SourceLink делает
+      хеши независимыми от HEAD, поэтому бейзлайн report.md §5 остаётся валидным между фазами.
+      Символы SourceLink/репозитория в PDB нужны только для отладки по сторонним символам — мы их
+      не публикуем.
+    -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
   </PropertyGroup>
 
   <PropertyGroup>

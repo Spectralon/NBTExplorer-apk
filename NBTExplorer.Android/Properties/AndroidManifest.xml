@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Шаблон манифеста: .NET for Android дополняет его сгенерированными атрибутами
+  (package/versionCode/versionName из $(ApplicationId)/$(ApplicationVersion)/$(ApplicationDisplayVersion),
+  <activity> из атрибутов [Activity]/[IntentFilter]).
+  Пакет здесь обязан совпадать с $(ApplicationId) в csproj, иначе сборка выдаст конфликт package.
+  targetSdkVersion задаёт НЕ этот файл, а workload/Directory.Build.props (сборка на API 34 из
+  .tools\android-sdk) — report.md §3/§5.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="ru.specter.nbtexplorerapk">
+
+  <!--
+    Доступ к файлам Minecraft. ОСНОВНОЙ режим файлового браузера — MANAGE_EXTERNAL_STORAGE
+    (all-files access): только он даёт реальные файловые потоки (FileStream) по путям /sdcard/…,
+    что нужно чтению и записи level.dat и region-файлов. SAF (ACTION_OPEN_DOCUMENT_TREE) остаётся
+    запасным путём для Android 13+ (план — report.md §3), поэтому легаси-разрешения объявлены
+    только до своих maxSdkVersion и сами по себе доступа к чужим каталогам не дают.
+  -->
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+  <application
+      android:label="NBTExplorer"
+      android:icon="@drawable/ic_launcher"
+      android:theme="@android:style/Theme.DeviceDefault.Light"
+      android:requestLegacyExternalStorage="true">
+    <!--
+      android:icon — единственный источник иконки приложения (в csproj только комментарий, см. там же).
+      android:theme — фреймворковая тема DeviceDefault.Light: AndroidX-темы недоступны (нет NuGet, report.md §3).
+      requestLegacyExternalStorage — легаси-режим для API 29 (на 30+ работает MANAGE_EXTERNAL_STORAGE).
+      Activity и её intent-filter объявляются атрибутом [Activity] в MainActivity.cs — не здесь
+      (тогда `Exported = true` задаётся явно и AMM0000 не возникает, report.md §6).
+    -->
+  </application>
+
+</manifest>
