@@ -2,4 +2,22 @@
 <resources>
   <!-- Единственная строка интерфейса первой фазы: label приложения (ссылается [Activity(Label = "@string/app_name")]). -->
   <string name="app_name">NBTExplorer</string>
+
+  <!--
+    Подписи кнопок панели действий фазы S8. Тексты держатся ЗДЕСЬ (а не литералами в коде):
+    смоук-тест ищет кнопку в `uiautomator dump` по атрибуту text=, поэтому текст обязателен и его
+    нужно уметь сверить буквально (report.md §6: координаты тапов снимаются дампом каждой сборки).
+    Ровно эти девять подписей заданы ТЗ фазы S8; порядок — Edit Rename New Paste Copy | Cut Delete
+    Save Done (две строки: девять кнопок в одну узкую строку экрана не влезают, а неактивные кнопки
+    по ТЗ нельзя скрывать).
+  -->
+  <string name="act_edit">Edit</string>
+  <string name="act_rename">Rename</string>
+  <string name="act_new">New</string>
+  <string name="act_paste">Paste</string>
+  <string name="act_copy">Copy</string>
+  <string name="act_cut">Cut</string>
+  <string name="act_delete">Delete</string>
+  <string name="act_save">Save</string>
+  <string name="act_done">Done</string>
 </resources>

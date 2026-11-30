@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S8 (вне solution; в сборку продукта не входит): проверяет ЧИСТУЮ логику
+    редактирования тегов Android-приложения. Компилирует ПРОИЗВОДЯЩИЕ файлы
+    ..\..\..\NBTExplorer.Android\NbtEditLogic.cs, ..\NbtEditScript.cs и ..\NbtProbeLog.cs напрямую
+    (<Compile Include>), а не копии: первые два не имеют зависимостей от Mono.Android (только
+    System, Substrate.Nbt, NBTExplorer.Model и платформо-независимый NBTModel.Interop), а для
+    NbtProbeLog.cs подставлена заглушка Android.Util.Log с перехватом вывода (LogStub.cs — тот же
+    приём, что у s7probe со Stub.cs). Благодаря этому форматы строк NBTE-* проверяются НАСТОЯЩИМ
+    печатателем, а не копией форматов в самом зонде (ловушка — report.md §6).
+    Проверки: скалярный разбор по таблице десктопа, фабрика тегов (включая перенесённый
+    upstream-дефект TAG_SHORT_ARRAY), валидация имён, кодек системного буфера (round-trip +
+    негативы), буквальныe форматы и регэкспы строк NBTE-* (display= до/после, actual=,
+    wasmodified=) и разбор отладочного extra `nbte-act` + поиск узла по NodePath на реальной
+    фикстуре level.dat (то, чем координатор гоняет фазу на AVD без тапов по диалогам).
+    Печатает OK/FAIL по проверке и итог RESULT: OK / RESULT: FAIL (n); код возврата
+    = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s8probe</AssemblyName>
+    <RootNamespace>S8Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+  </ItemGroup>
+
+</Project>

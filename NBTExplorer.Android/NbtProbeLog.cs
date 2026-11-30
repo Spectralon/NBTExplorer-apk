@@ -85,5 +85,142 @@ namespace NBTExplorer.Android
         {
             return (node != null) ? node.NodePath : "*";
         }
+
+        // ----- фаза S8: редактирование, создание, удаление, rename, буфер обмена, сохранение -----
+        //
+        // Форматы ниже — РОВНО то, что печатает код (ТЗ фазы S8 п.5 + правки по итогам смока S8 на
+        // устройстве). Прежние строки S6/S7 не менялись. Меняя формат, меняй и регэксп, и
+        // expectations смоука, и проверку в `scripts\verify\s8probe` (он компилирует ЭТОТ файл с
+        // заглушкой `Android.Util.Log`, то есть проверяются те же строки, что уходят в logcat).
+        //
+        //   NBTE-SELECT <nodePath>
+        //   NBTE-EDIT <nodePath> tagtype=<TagType> result=ok|cancel|fail [error=<одна строка>] [display=<NodeDisplay>]
+        //   NBTE-RENAME <nodePath> old=<name> new=<name> result=ok|cancel|fail
+        //   NBTE-CREATE <parentPath> tagtype=<TagType> name=<name> actual=<TagType|-> result=ok|cancel|fail
+        //   NBTE-DELETE <nodePath> result=ok|fail
+        //   NBTE-CLIP action=copy|cut|paste|import|export node=<nodePath> name=<clipName|-> type=<TagType|-> result=ok|fail|empty
+        //   NBTE-SAVE <docPath> result=ok|fail [error=<...>] modified=<true|false> wasmodified=<true|false>
+        //
+        // ОТЛИЧИЕ ОТ СТРОК S6/S7 (важно для парсеров): здесь ВСЕ значения — без пробелов. Пробелы и
+        // прочие горизонтальные пробельные символы заменены на `_`, переводы строк — на `¶` (0x00B6,
+        // тот же маркер, что у `TagStringDataNode.NodeDisplay`). Поэтому новые поля разбираются как
+        // `\S+`, а не жадной группой:
+        //   ^NBTE-SELECT (\S+)$
+        //   ^NBTE-EDIT (\S+) tagtype=(\S+) result=(ok|cancel|fail)(?: error=(\S+))?(?: display=(\S+))?$
+        //   ^NBTE-RENAME (\S+) old=(\S+) new=(\S+) result=(ok|cancel|fail)$
+        //   ^NBTE-CREATE (\S+) tagtype=(\S+) name=(\S+) actual=(\S+) result=(ok|cancel|fail)$
+        //   ^NBTE-DELETE (\S+) result=(ok|fail)$
+        //   ^NBTE-CLIP action=(copy|cut|paste|import|export) node=(\S+) name=(\S+) type=(\S+) result=(ok|fail|empty)$
+        //   ^NBTE-SAVE (\S+) result=(ok|fail)(?: error=(\S+))? modified=(true|false) wasmodified=(true|false)$
+        //
+        // Поля, которые нельзя понять из названия (смысл правок после смока S8):
+        //   `display=` у NBTE-EDIT — при `result=ok` узел ПОСЛЕ применения правки (значение берёт
+        //       `NbtEditLogic.EditDisplayValue`, см. также `MainActivity.EditNodeCore`), при
+        //       `cancel`/`fail` — ДО правки; иначе строка противоречит и дереву, и файлу;
+        //   `tagtype=` у NBTE-CREATE — тип, который ЗАПРОСИЛИ, `actual=` — тип TagNode, который
+        //       реально вернула фабрика форм (`NbtEditLogic.CreateTag` для `TAG_Short_Array` даёт
+        //       `TagNodeByte` — перенесённый десктопный дефект), при отказе `actual=-`;
+        //   `modified=` у NBTE-SAVE — флаг ПОСЛЕ `Save()` (при успехе обязано `false`, иначе `Save()`
+        //       не сбросил изменение), `wasmodified=` — флаг ДО `Save()`; именно второй отвечает на
+        //       вопрос «было ли что сохранять».
+        //
+        // Одно действие = РОВНО одна строка (диалоги, показанные делегатами FormRegistry, своих
+        // строк не печатают; исключение — `NBTE-CLIP action=export`, которое печатает сам
+        // AndroidNbtClipboard рядом со строкой действия copy/cut, и служебные NBTE-FAIL из
+        // ClipboardManager).
+
+        public static void Selected (DataNode node)
+        {
+            Info ("NBTE-SELECT " + Safe (NodePathOf (node)));
+        }
+
+        public static void Edit (DataNode node, string tagType, string result, string error, string display)
+        {
+            string line = "NBTE-EDIT " + Safe (NodePathOf (node))
+                          + " tagtype=" + Safe (Fallback (tagType, "-"))
+                          + " result=" + Safe (Fallback (result, "fail"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            if (display != null)
+                line += " display=" + Safe (display);
+
+            Info (line);
+        }
+
+        public static void Rename (DataNode node, string result, string oldName, string newName)
+        {
+            Info ("NBTE-RENAME " + Safe (NodePathOf (node))
+                 + " old=" + Safe (Fallback (oldName, "-"))
+                 + " new=" + Safe (Fallback (newName, "-"))
+                 + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        // `tagType` — запрошенный тип, `actual` — фактический тип созданного `TagNode` (`-` при
+        // отказе/отмене: тега нет, придумывать ему тип нельзя).
+        public static void Create (DataNode parentNode, string tagType, string name, string actual, string result)
+        {
+            Info ("NBTE-CREATE " + Safe (NodePathOf (parentNode))
+                  + " tagtype=" + Safe (Fallback (tagType, "-"))
+                  + " name=" + Safe (Fallback (name, "-"))
+                  + " actual=" + Safe (Fallback (actual, "-"))
+                  + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        public static void Delete (DataNode node, string result)
+        {
+            Info ("NBTE-DELETE " + Safe (NodePathOf (node)) + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        // `nodePath` у import/export отсутствует (у контроллера буфера нет узла) → `node=-`.
+        public static void Clipboard (string action, string nodePath, string clipName, string tagType, string result)
+        {
+            Info ("NBTE-CLIP action=" + Safe (Fallback (action, "-"))
+                  + " node=" + Safe (Fallback (nodePath, "-"))
+                  + " name=" + Safe (Fallback (clipName, "-"))
+                  + " type=" + Safe (Fallback (tagType, "-"))
+                  + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        // `modified` — состояние ПОСЛЕ `Save()`, `wasModified` — ДО него (см. форматы выше).
+        public static void Saved (string docPath, string result, string error, bool modified, bool wasModified)
+        {
+            string line = "NBTE-SAVE " + Safe (Fallback (docPath, "-")) + " result=" + Safe (Fallback (result, "fail"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line + " modified=" + (modified ? "true" : "false") + " wasmodified=" + (wasModified ? "true" : "false"));
+        }
+
+        // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.
+        private static string Safe (string value)
+        {
+            if (string.IsNullOrEmpty (value))
+                return "-";
+
+            char[] chars = value.ToCharArray ();
+            bool changed = false;
+
+            for (int i = 0; i < chars.Length; i++) {
+                char c = chars[i];
+
+                if (c == '\n' || c == '\r') {
+                    chars[i] = '¶';
+                    changed = true;
+                } else if (char.IsWhiteSpace (c)) {
+                    chars[i] = '_';
+                    changed = true;
+                }
+            }
+
+            return changed ? new string (chars) : value;
+        }
+
+        private static string Fallback (string value, string fallback)
+        {
+            return string.IsNullOrEmpty (value) ? fallback : value;
+        }
     }
 }

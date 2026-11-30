@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Android.Content;
+using Android.Graphics;
 using Android.Util;
 using Android.Views;
 using Android.Widget;
@@ -41,6 +42,11 @@ namespace NBTExplorer.Android
         // (иконка 16×16 + небольшой сдвиг), масштабируется плотностью экрана в GetView.
         public const int DepthIndentDp = 16;
 
+        // Цвет фона выбранной строки (фаза S8). Светло-синий выбран вручную: тема приложения —
+        // `@android:style/Theme.DeviceDefault.Light` (манифест), поэтому стандартный тёмный
+        // activated-фон был бы нечитаем, а selector из AndroidX недоступен (report.md §3).
+        private const string SelectedRowColor = "#D6E7F7";
+
         // Маркеры раскрытости в тексте строки. Решение зафиксировано (ТЗ фазы S7 требует выбора):
         //   «+» — узел свернут, но детей имеет (тап = Expand);
         //   «-» — узел раскрыт и имеет детей (тап = Collapse);
@@ -57,6 +63,12 @@ namespace NBTExplorer.Android
         private readonly int _iconGap;
         private readonly int _rowPadding;
         private readonly int _depthIndent;
+
+        // Подсветка ВЫБРАННОЙ строки (фаза S8): выбор узла делается долгим тапом, а действия —
+        // кнопками над списком, поэтому выбранная строка должна быть видна и при прокрутке.
+        // Сравнение по ссылке: узлы дерева уникальны внутри документа (`DataNode` — единственный
+        // экземпляр на тег), а `NbtTreeRow` при каждой пересборке создаётся новый.
+        private DataNode _selected;
 
         public NbtTreeAdapter (Context context, float density)
         {
@@ -141,6 +153,18 @@ namespace NBTExplorer.Android
             return _rows[position];
         }
 
+        // Выбор узла (долгий тап, фаза S8). `null` — выбора нет. Пересборка плоского списка
+        // (`SetRows`) выбор НЕ сбрасывает: узел остаётся тем же объектом модели.
+        public void SetSelected (DataNode node)
+        {
+            _selected = node;
+            NotifyDataSetChanged ();
+        }
+
+        public DataNode Selected {
+            get { return _selected; }
+        }
+
         public override int Count {
             get { return _rows.Count; }
         }
@@ -198,6 +222,15 @@ namespace NBTExplorer.Android
 
             icon.SetImageResource (IconFor (row.Node));
             text.Text = MarkerFor (row.Node) + (row.Node.NodeDisplay ?? "");
+
+            // Подсветка выбранного узла (фаза S8, долгий тап = выбор). Фон обязан выставляться на
+            // КАЖДОЙ строке, включая сброс в Transparent: `convertView` переиспользуется ListView,
+            // иначе подсветка «уезжает» на чужие строки при прокрутке (тот же класс ловушек, что с
+            // padding выше — report.md §6).
+            if (ReferenceEquals (row.Node, _selected))
+                view.SetBackgroundColor (Color.ParseColor (SelectedRowColor));
+            else
+                view.SetBackgroundColor (Color.Transparent);
 
             return view;
         }
