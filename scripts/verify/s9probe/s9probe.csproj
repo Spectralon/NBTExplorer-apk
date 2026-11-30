@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S9a (вне solution; в сборку продукта не входит): чистый слой поиска/замены
+    и правил Android-приложения. Компилирует ПРОИЗВОДЯЩИЕ файлы
+    ..\..\..\NBTExplorer.Android\NbtSearchLogic.cs, NbtEditLogic.cs и NbtProbeLog.cs напрямую
+    (<Compile Include>), а не копии алгоритмов (ловушка s7probe — report.md §6). Ни один из них не
+    имеет зависимостей от Mono.Android; для `NbtProbeLog.cs` подставлена заглушка Android.Util.Log с
+    ПЕРЕХВАТОМ вывода — она линкуется из s8probe (..\s8probe\LogStub.cs), дубликат не создаётся.
+    Поэтому форматы NBTE-RULES / NBTE-SEARCH / NBTE-REPLACE / NBTE-REPLACEALL проверяются НАСТОЯЩИМ
+    печатателем и ЕГО ЖЕ регэкспами (константы RulesRx/SearchRx/ReplaceRx/ReplaceAllRx), а не копией
+    внутри зонда.
+
+    Покрывается: грамматика выражений правил (позитивы/негативы с точными текстами ошибок),
+    round-trip канонического текста, RuleDisplay против NodeDisplay модели (эталон
+    NBTModel\Search\SearchRule.cs), плоское дерево правил и его мутации (семантика
+    NBTExplorer\Controllers\RuleTreeController.cs), матчинг правил на реальной фикстуре level.dat,
+    гейт Expand(), культура в легаси-WildcardRule, простой поиск имя/значение, пошаговость
+    SearchWorker (TerminateOnDiscover, collapse, cancel), замена по эталону
+    NBTExplorer\Windows\FindReplace.cs:328-355 (включая легаси-факт AddTag==false и разделяемые
+    экземпляры замещающих тегов) и запись на диск (Save + перечитывание).
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s9work\…; sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает OK/FAIL по проверке и итог `Проверок: <N>, провалено: <M>` + RESULT: OK / RESULT: FAIL (n);
+    код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s9probe</AssemblyName>
+    <RootNamespace>S9Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtSearchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

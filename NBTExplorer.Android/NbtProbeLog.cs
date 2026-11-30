@@ -194,6 +194,106 @@ namespace NBTExplorer.Android
             Info (line + " modified=" + (modified ? "true" : "false") + " wasmodified=" + (wasModified ? "true" : "false"));
         }
 
+        // ----- фаза S9: поиск, правила и замена (печататели; вызываются из MainActivity в фазе S9b) -----
+        //
+        // Строки ДОБАВЛЕНЫ без изменения форматов S6/S7/S8. Стиль санитизации — S8: все значения без
+        // пробелов (пробел → `_`, перевод строки → `¶`), пустое/null → `-`, поэтому поля разбираются
+        // как `\S+`. Регэкспы ниже — публичные константы ЭТОГО файла: `scripts\verify\s9probe` сверяет
+        // перехваченные строки ИМИ, а не своей копией (ловушка «проверяется копия форматов» — §6).
+        //
+        //   NBTE-RULES <docPath> expr=<sanitized-expr> leaves=<N> groups=<G> maxdepth=<D> result=<ok|error> [error=<sanitized>]
+        //       итог разбора/применения выражения правил к документу: `expr` — КАНОНИЧЕСКИЙ текст
+        //       дерева (`NbtSearchLogic.FormatRules`), leaves/groups/maxdepth — счётчики
+        //       `CountLeaves`/`CountGroups`/`MaxDepth` (maxdepth = -1 у пустого дерева), result=error
+        //       — ошибка валидации (`;`, незакрытая скобка, нечисловое значение и т.п.);
+        //   NBTE-SEARCH <docPath> mode=<name|value|rule> query=<sanitized> matches=<N> cursor=<sanitized-nodePath|-> result=<ok|end|cancel|error> [error=<sanitized>]
+        //       один шаг/серия обхода: `mode` — из `NbtSearchLogic.SearchModeOf` (`-` не печатается: он
+        //       всегда возвращает один из трёх токенов), `query` — `SearchQueryOf` (при обоих токенах
+        //       простого поиска они склеены `&`), `cursor` — путь последнего совпадения (`-` если
+        //       совпадений нет), result-токены — из `SearchResultToken`: ok — обход продолжается,
+        //       end — достигнут конец результатов, cancel — отменён, error — обход не начинался;
+        //   NBTE-REPLACE <compoundPath> matched=<N> deleted=<D> added=<A> rejected=<R> result=<ok|error> [error=<sanitized>]
+        //       замена в ОДНОМ компаунде (`NbtSearchLogic.ReplaceOne`): matched — сколько детей
+        //       совпало с правилами, deleted/added — снятые и вставленные теги, rejected — сколько раз
+        //       `AddTag` вернул false (имя занято; легаси-факт, см. шапку `NbtSearchLogic.cs`);
+        //   NBTE-REPLACEALL <docPath> compounds=<C> matched=<N> deleted=<D> added=<A> rejected=<R> result=<ok|error> [error=<sanitized>]
+        //       непрерывный режим (`ReplaceAll`): compounds — сколько компаундов обработано (агрегат
+        //       по всем строкам NBTE-REPLACE, если они тоже печатаются).
+        //
+        //   ^NBTE-RULES (\S+) expr=(\S+) leaves=(\d+) groups=(\d+) maxdepth=(-?\d+) result=(ok|error)(?: error=(\S+))?$
+        //   ^NBTE-SEARCH (\S+) mode=(name|value|rule) query=(\S+) matches=(\d+) cursor=(\S+) result=(ok|end|cancel|error)(?: error=(\S+))?$
+        //   ^NBTE-REPLACE (\S+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$
+        //   ^NBTE-REPLACEALL (\S+) compounds=(\d+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$
+        //
+        // NBTE-REPLACE и NBTE-REPLACEALL различаются регэкспами строго: после `NBTE-REPLACE` обязателен
+        // пробел, поэтому строка REPLACEALL не матчится первым регэкспом (проверено зондом).
+
+        public const string RulesRx = @"^NBTE-RULES (\S+) expr=(\S+) leaves=(\d+) groups=(\d+) maxdepth=(-?\d+) result=(ok|error)(?: error=(\S+))?$";
+        public const string SearchRx = @"^NBTE-SEARCH (\S+) mode=(name|value|rule) query=(\S+) matches=(\d+) cursor=(\S+) result=(ok|end|cancel|error)(?: error=(\S+))?$";
+        public const string ReplaceRx = @"^NBTE-REPLACE (\S+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$";
+        public const string ReplaceAllRx = @"^NBTE-REPLACEALL (\S+) compounds=(\d+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$";
+
+        public static void Rules (string docPath, string expr, int leaves, int groups, int maxDepth, string result, string error)
+        {
+            string line = "NBTE-RULES " + Safe (Fallback (docPath, "-"))
+                          + " expr=" + Safe (expr)
+                          + " leaves=" + leaves.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " groups=" + groups.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " maxdepth=" + maxDepth.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + Safe (Fallback (result, "error"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        public static void Search (string docPath, string mode, string query, int matches, string cursorPath, string result, string error)
+        {
+            string line = "NBTE-SEARCH " + Safe (Fallback (docPath, "-"))
+                          + " mode=" + Safe (Fallback (mode, "-"))
+                          + " query=" + Safe (query)
+                          + " matches=" + matches.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " cursor=" + Safe (Fallback (cursorPath, "-"))
+                          + " result=" + Safe (Fallback (result, "error"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        public static void Replaced (string compoundPath, int matched, int deleted, int added, int rejected, string result, string error)
+        {
+            string line = "NBTE-REPLACE " + Safe (Fallback (compoundPath, "-"))
+                          + " matched=" + matched.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " deleted=" + deleted.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " added=" + added.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " rejected=" + rejected.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + Safe (Fallback (result, "error"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        public static void ReplacedAll (string docPath, int compounds, int matched, int deleted, int added, int rejected, string result, string error)
+        {
+            string line = "NBTE-REPLACEALL " + Safe (Fallback (docPath, "-"))
+                          + " compounds=" + compounds.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " matched=" + matched.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " deleted=" + deleted.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " added=" + added.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " rejected=" + rejected.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + Safe (Fallback (result, "error"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.
         private static string Safe (string value)
         {
