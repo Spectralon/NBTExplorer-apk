@@ -11,6 +11,7 @@ using Android.Util;
 using Android.Views;
 using Android.Widget;
 using NBTExplorer.Model;
+using NBTExplorer.Model.Search;
 using NBTModel.Interop;
 using Substrate.Nbt;
 using OsEnvironment = Android.OS.Environment;
@@ -118,6 +119,44 @@ namespace NBTExplorer.Android
         private DataNode _selected;
         private bool _busy;
         private AndroidFormHost _formHost;
+
+        // ---- фаза S9b: состояние поиска/замены (ПОЛЯ activity, НЕ статика) ----
+        //
+        // Всё это читается и меняется ТОЛЬКО в рабочем потоке (`Task.Run` скриптового прогона или
+        // `RunModelAction` в S9b-2): состояния поиска содержат итераторы обхода и ссылки на узлы
+        // модели, поэтому обращения с UI-потока к ним запрещены так же, как к самой модели
+        // (report.md §6, «Pitfalls фазы S8»). На UI возвращаются только уже готовые СТРОКИ
+        // (`_searchSummary`) и подсветка (`_pendingSelection` + `ActionOutcome.SelectNode`).
+        //
+        //   _searchRules      — текущий набор правил (`ruleset:`); `null` — правил нет;
+        //   _replacementRoot  — МНОЖЕСТВО ЗАМЕН (отдельное дерево тегов, десктопный «Replacement
+        //                       Tags»); создаётся лениво `NbtSearchLogic.CreateReplacementRoot()`;
+        //   _deleteMatching   — флаг «совпавшие теги удалять перед вставкой замен» (`delmatch:`);
+        //   _searchState      — активный обход, живой между `search:` и `findnext`;
+        //   _searchResult     — итог последнего шага/серии (для статуса и курсора);
+        //   _searchCursor     — номер текущего совпадения в `_searchState.Discovered` (0 = нет);
+        //   _searchModeToken  — режим последнего запуска/попытки: нужен, чтобы строка отказа
+        //                       `findnext` без активного поиска всё равно печатала допустимый
+        //                       токен `mode=` (регэксп `SearchRx` не принимает `-`);
+        //   _searchSummary    — готовая строка статуса `search <mode> '<query>': N matches, cursor …`;
+        //   _pendingSelection — узел, который надо подсветить на UI после рабочего потока.
+        private GroupRule _searchRules;
+        private DataNode _replacementRoot;
+        private bool _deleteMatching;
+        private ISearchState _searchState;
+        private NbtSearchResult _searchResult;
+        private int _searchCursor;
+        private string _searchModeToken;
+        private string _searchSummary;
+        private DataNode _pendingSelection;
+
+        // Тексты отказов домена поиска/замены (печатателем санитизируются: пробел → `_`).
+        private const string ErrorNoRules = "no search rules configured";
+        private const string ErrorNoSearch = "no active search";
+        private const string ErrorNodeNotFound = "node not found: ";
+        private const string ErrorBadMode = "unknown search mode: ";
+        private const string ErrorBadFlag = "expected 'on' or 'off'";
+        private const string ErrorBadTagType = "unknown tag type: ";
 
         protected override void OnCreate (Bundle savedInstanceState)
         {
@@ -480,6 +519,12 @@ namespace NBTExplorer.Android
             if (!BeginBusy ("open " + path))
                 return;
 
+            // фаза S9b: новый документ = новый набор объектов модели, поэтому старый обход поиска
+            // аннулируется ЗДЕСЬ (на UI-потоке трогаются только ссылки-поля, модель не читается).
+            // Снимок выбора нужен, чтобы рабочий поток не обращался к `_selected` (UI-поле).
+            DataNode selection = _selected;
+            ResetSearchRuntime ();
+
             Task.Run (delegate {
                 DocumentOpenResult result = null;
                 string note = null;
@@ -503,7 +548,7 @@ namespace NBTExplorer.Android
 
                 if (actions != null && actions.Count > 0) {
                     if (result != null && result.IsSuccess)
-                        note = RunScriptedActions (result.Node, path, actions);
+                        note = RunScriptedActions (result.Node, path, result.TagsRoot, selection, actions);
                     else
                         note = "nbte-act: документ не открыт, операции пропущены";
                 }
@@ -554,6 +599,13 @@ namespace NBTExplorer.Android
             _treeRoot = result.Node;
 
             ShowDocumentTree ();
+
+            // фаза S9b: курсор поиска подсвечивается ПОСЛЕ первой пересборки плоского списка и ДО
+            // пересчёта кнопок — тогда `ApplyActionState` считает возможности именно для найденного
+            // узла. Раскрытие цепочки родителей выполнено в рабочем потоке (`RevealNodeCore`), здесь
+            // только подсветка строки и прокрутка списка.
+            ApplyPendingSelection ();
+
             RefreshActionState ();
         }
 
@@ -703,6 +755,13 @@ namespace NBTExplorer.Android
 
             ClearSelection ();
 
+            // фаза S9b: состояние поиска привязано к объектам модели закрытого документа
+            // (`ISearchState.RootNode`, итератор обхода, узел-курсор) — при смене/закрытии
+            // обязательен полный сброс, иначе `findnext` продолжал бы обход мёртвого дерева.
+            // Правила и множество замен остаются: они от документа не зависят (десктопная
+            // `FindReplace` живёт между открыми файлов).
+            ResetSearchRuntime ();
+
             if (_actionPanel != null)
                 _actionPanel.Visibility = ViewStates.Gone;
         }
@@ -719,6 +778,10 @@ namespace NBTExplorer.Android
             public bool DropSelection;
             public bool Failed;
             public int RestorePosition = -1;
+
+            // фаза S9b: узел, который надо выделить в дереве по итогам операции (курсор поиска).
+            // Рабочий поток ТОЛЬКО сообщает ссылку; `SetSelected`/прокрутка списка — на UI.
+            public DataNode SelectNode;
         }
 
         // Снимок возможностей узла (модельные свойства читаются в рабочем потоке).
@@ -798,6 +861,13 @@ namespace NBTExplorer.Android
 
                     if (captured.RestorePosition >= 0 && _list != null)
                         _list.SetSelection (captured.RestorePosition);
+
+                    // фаза S9b: курсор поиска/замены (рабочий поток только сообщил ссылку) —
+                    // подсветка и прокрутка после пересборки плоского списка.
+                    if (captured.SelectNode != null) {
+                        _pendingSelection = captured.SelectNode;
+                        ApplyPendingSelection ();
+                    }
 
                     ApplyActionState (state);
                     _statusNote = captured.Note;
@@ -1325,6 +1395,695 @@ namespace NBTExplorer.Android
             return outcome;
         }
 
+        // ============================================================
+        //  ФАЗА S9b: поиск, правила, замена и множество замен
+        // ============================================================
+        //
+        // Ядра этого блока — ОДНИ И ТЕ ЖЕ методы для скриптового входа `nbte-act` (уже внутри
+        // `Task.Run` открытия документа) и для интерактивного UI фазы S9b-2 (там их обернёт
+        // `RunModelAction`). Поэтому:
+        //   * работают ТОЛЬКО с моделью и чистым слоем `NbtSearchLogic`, никаких Android-виджетов;
+        //   * печать — строго через `NbtProbeLog` (слой `NbtSearchLogic` не печатает намеренно);
+        //   * на UI возвращаются только подготовленные строки (`_searchSummary`) и ссылка на узел
+        //     (`ActionOutcome.SelectNode` → `ApplyPendingSelection`);
+        //   * вызывающий код обязан работать в рабочем потоке (правило фазы S8: модель и состояния
+        //     поиска с UI-потока не читаются и не меняются).
+        //
+        // ---- контекст операции ----
+        //
+        // `ScriptScope` — снимок, который делает ВЫЗЫВАЮЩИЙ (UI-поток до входа в `Task.Run` либо
+        // скриптовый прогон): узел документа, путь открытия, тег-корень и выбранный узел. Поля —
+        // только ссылки: чтение `DataNode` в этот момент не выполняется.
+        private sealed class ScriptScope
+        {
+            public DataNode DocRoot;      // узел документа (`result.Node`/`_treeRoot`) — от него ищутся пути
+            public string DocPath;        // путь открытия из `nbte-open` (тот же, что в NBTE-OPEN)
+            public DataNode TagsRoot;     // тег-корень (`result.TagsRoot`/`_document.TagsRoot`)
+            public DataNode Selection;    // выбранный в дереве узел или null
+        }
+
+        // Снимок для интерактивных вызовов (S9b-2): поля `_document`/`_treeRoot`/`_selected`.
+        private ScriptScope CaptureScope ()
+        {
+            ScriptScope scope = new ScriptScope ();
+            scope.DocRoot = DocumentNode ();
+            scope.TagsRoot = (_document != null) ? _document.TagsRoot : null;
+            scope.DocPath = (_document != null) ? _document.FilePath : NodePathOf (scope.DocRoot);
+            scope.Selection = _selected;
+
+            return scope;
+        }
+
+        // Корень обхода: выбранный узел, если он умеет `CanSearchNode`, иначе — тег-корень
+        // документа, иначе — узел документа. Это и есть `<docPath>` строк NBTE-RULES/NBTE-SEARCH/
+        // NBTE-REPLACEALL (первое поле) — путь КОРНЯ ПОИСКА, а не путь файла (форматный контракт
+        // зафиксирован в комментариях `NbtProbeLog.cs`).
+        private static DataNode SearchScopeRoot (ScriptScope scope)
+        {
+            if (scope == null)
+                return null;
+
+            if (scope.Selection != null && NbtSearchLogic.IsSearchable (scope.Selection))
+                return scope.Selection;
+
+            if (scope.TagsRoot != null && NbtSearchLogic.IsSearchable (scope.TagsRoot))
+                return scope.TagsRoot;
+
+            if (scope.DocRoot != null && NbtSearchLogic.IsSearchable (scope.DocRoot))
+                return scope.DocRoot;
+
+            if (scope.TagsRoot != null)
+                return scope.TagsRoot;
+
+            return scope.DocRoot;
+        }
+
+        private static string ScopeProbePath (ScriptScope scope)
+        {
+            return NbtSearchLogic.SafeNodePath (SearchScopeRoot (scope));
+        }
+
+        // Токен `<docPath>` для NBTE-REPLSET: путь узла ДОКУМЕНТА (множество замен привязано к
+        // документу, а не к поддереву, и не является ребёнком документа).
+        private string ReplSetProbePath (ScriptScope scope)
+        {
+            DataNode doc = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+            return NbtSearchLogic.SafeNodePath (doc);
+        }
+
+        // Сброс состояния ОБХОДА (не правил и не замен!). Трогает только ссылки и строки — модель не
+        // читается, поэтому метод безопасен и с UI-потока (`OpenDocument`/`ClearDocument`), и из
+        // рабочего потока (`ruleset:`, `searchall`, `replaceall`).
+        private void ResetSearchRuntime ()
+        {
+            _searchState = null;
+            _searchResult = null;
+            _searchCursor = 0;
+            _searchSummary = null;
+            _pendingSelection = null;
+        }
+
+        // Ленивый корень замен (десктопный узел «Replacement Tags», `FindReplace.cs:47`).
+        private DataNode ReplacementRootCore ()
+        {
+            if (_replacementRoot == null)
+                _replacementRoot = NbtSearchLogic.CreateReplacementRoot ();
+
+            return _replacementRoot;
+        }
+
+        private static string NormalizeMode (string token)
+        {
+            if (string.IsNullOrEmpty (token))
+                return null;
+
+            string mode = token.Trim ().ToLowerInvariant ();
+
+            if (mode == NbtSearchLogic.ModeName || mode == NbtSearchLogic.ModeValue || mode == NbtSearchLogic.ModeRule)
+                return mode;
+
+            return null;
+        }
+
+        private static string TokenOr (string value)
+        {
+            return string.IsNullOrEmpty (value) ? "-" : value;
+        }
+
+        // ---- NBTE-RULES ----
+        //
+        // Успех: набор правил меняется, активный обход аннулируется (правила другие), печатается
+        // КАНОНИЧЕСКИЙ текст (`FormatRules`) и счётчики слоя. Отказ: печатается ВХОДНАЯ строка и
+        // счётчики `-1`, а СТАРЫЙ набор правил остаётся действующим — иначе одна опечатка в выражении
+        // осталась бы «успешным» с пустым поиском (тот же класс вранья, что `display=` в S8).
+        private ActionOutcome RulesetCore (ScriptScope scope, string expr)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string exprText = (expr == null) ? "" : expr;
+
+            RootRule parsed;
+            string error;
+            if (!NbtSearchLogic.TryParseRules (exprText, out parsed, out error)) {
+                NbtProbeLog.Rules (ScopeProbePath (scope), exprText, -1, -1, -1, "error", error);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "ruleset: набор НЕ изменён — " + (error ?? NbtSearchLogic.ErrorEmptyExpression);
+                return outcome;
+            }
+
+            _searchRules = parsed;
+            ResetSearchRuntime ();
+
+            NbtProbeLog.Rules (ScopeProbePath (scope), NbtSearchLogic.FormatRules (parsed),
+                               NbtSearchLogic.CountLeaves (parsed), NbtSearchLogic.CountGroups (parsed),
+                               NbtSearchLogic.MaxDepth (parsed), "ok", null);
+
+            outcome.Rebuild = false;
+            outcome.Note = "ruleset: leaf " + NbtSearchLogic.CountLeaves (parsed)
+                           + ", групп " + NbtSearchLogic.CountGroups (parsed);
+            return outcome;
+        }
+
+        // ---- NBTE-SEARCH: запуск обхода (`search:` / `searchall:`) ----
+        //
+        // `<docPath>` = путь КОРНЯ ПОИСКА (`DataNode.NodePath` через `SafeNodePath`).
+        // `search:` делает ОДИН шаг (`SearchStep`), `searchall:` доводит обход до конца (`SearchAll`)
+        // и печатает ровно одну строку с `result=end`. Состояние живёт в `_searchState` между
+        // `search:` и `findnext`; после `searchall:` оно аннулируется (обход пройден).
+        private ActionOutcome SearchCore (ScriptScope scope, string modeToken, string query, bool runAll)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string what = runAll ? "searchall" : "search";
+
+            string mode = NormalizeMode (modeToken);
+
+            // `searchall` БЕЗ режима = «довести ТЕКУЩИЙ обход до конца» (полям `searchall[…]` в ТЗ
+            // режим факультативен). Продолжать нечего — отказ как для неизвестного режима.
+            if (mode == null && runAll && _searchState != null)
+                return RunSearchStepsCore (outcome, scope, _searchState, true);
+
+            if (mode == null) {
+                // Режим вне алфавита `SearchRx`, поэтому строка NBTE-SEARCH была бы неразбираемой —
+                // отказ печатается в семействе NBTE-FAIL (тот же приём, что `unknown tag type` в S8).
+                NbtProbeLog.Failure ("nbte-act " + what, ErrorBadMode + TokenOr (modeToken));
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = what + ": неизвестный режим — " + TokenOr (modeToken);
+                return outcome;
+            }
+
+            if (mode == NbtSearchLogic.ModeRule && _searchRules == null) {
+                NbtProbeLog.Search (ScopeProbePath (scope), mode, "-", 0, "-", "error", ErrorNoRules);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "search: правил нет — сначала ruleset:";
+                return outcome;
+            }
+
+            DataNode root = SearchScopeRoot (scope);
+
+            // десктопный простой поиск (`MainForm.cs:361-368`): один токен при втором == null;
+            // пустая строка, наоборот, матчит всё — это поведение модели, оно сохранено.
+            ISearchState state = (mode == NbtSearchLogic.ModeRule)
+                ? (ISearchState) NbtSearchLogic.BeginRuleSearch (root, _searchRules, true)
+                : (mode == NbtSearchLogic.ModeValue)
+                    ? NbtSearchLogic.BeginNameValueSearch (root, null, query ?? "", true)
+                    : NbtSearchLogic.BeginNameValueSearch (root, query ?? "", null, true);
+
+            // Гейт проверяется ДО обхода (десктоп: `if (!dataNode.CanSearchNode) return;`).
+            string gate = NbtSearchLogic.SearchGate (state);
+            if (gate != null) {
+                NbtProbeLog.Search (ScopeProbePath (scope), NbtSearchLogic.SearchModeOf (state),
+                                    NbtSearchLogic.SearchQueryOf (state), 0, "-", "error", gate);
+                _searchState = state;      // состояние осталось «активным», но обход не начинался
+                _searchResult = null;
+                _searchCursor = 0;
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "search: " + gate + " — " + NodePathOf (root);
+                return outcome;
+            }
+
+            _searchState = state;
+            _searchResult = null;
+            _searchCursor = 0;
+            _searchModeToken = mode;
+
+            return RunSearchStepsCore (outcome, scope, state, runAll);
+        }
+
+        // ---- NBTE-SEARCH: продолжение обхода (`findnext`) ----
+        private ActionOutcome FindNextCore (ScriptScope scope)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            if (_searchState == null) {
+                // `mode=` обязан быть из алфавита `SearchRx`, поэтому печатается режим последней
+                // попытки/настроенного набора правил — диагноз всё равно даёт поле `error=`.
+                string mode = !string.IsNullOrEmpty (_searchModeToken)
+                    ? _searchModeToken
+                    : (_searchRules != null ? NbtSearchLogic.ModeRule : NbtSearchLogic.ModeName);
+
+                NbtProbeLog.Search (ScopeProbePath (scope), mode, "-", 0, "-", "error", ErrorNoSearch);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "findnext: активного поиска нет — сначала search:";
+                return outcome;
+            }
+
+            return RunSearchStepsCore (outcome, scope, _searchState, false);
+        }
+
+        // Общий шаг/серия обхода + печать ОДНОЙ NBTE-SEARCH. Токен `result=` берётся у слоя
+        // (`SearchResultToken`): `ok` — обход продолжается (на этом шаге найдено новое совпадение),
+        // `end` — обход завершён, `error` — обход не начинался; `cancel` в скриптовом режиме не
+        // появляется (отмены нет).
+        //
+        // `scope` обязателен: в скриптовом прогоне поля `_document`/`_treeRoot` ЕЩЁ НЕ выставлены
+        // (их напишет UI-продолжение после всех операций), поэтому дерево для разбора пути курсора
+        // берётся из снимка `scope.DocRoot`, а не из `DocumentNode ()`.
+        private ActionOutcome RunSearchStepsCore (ActionOutcome outcome, ScriptScope scope, ISearchState state, bool runAll)
+        {
+            NbtSearchResult result = new NbtSearchResult ();
+
+            bool ok = runAll
+                ? NbtSearchLogic.SearchAll (state, result)
+                : NbtSearchLogic.SearchStep (state, out result);
+
+            _searchResult = result;
+
+            int matches = result.Matches;
+            string cursor = string.IsNullOrEmpty (result.LastPath) ? "-" : result.LastPath;
+
+            // `cursor` обязан соответствовать НАСТОЯЩЕМУ совпадению: путь берётся из
+            // `state.Discovered` (он снят в момент колбэка, пока узел не свёрнут воркером — ловушка
+            // с `/*` из report.md §6), при расхождении — уточняем по состоянию.
+            INbtSearchState counters = state as INbtSearchState;
+            if (counters != null && counters.Discovered.Count > 0) {
+                if (matches == 0)
+                    matches = counters.Discovered.Count;
+
+                string last = counters.Discovered[counters.Discovered.Count - 1];
+                if (cursor == "-" && !string.IsNullOrEmpty (last))
+                    cursor = last;
+            }
+
+            string token = NbtSearchLogic.SearchResultToken (result);
+            NbtProbeLog.Search (NbtSearchLogic.SafeNodePath (state.RootNode), NbtSearchLogic.SearchModeOf (state),
+                                NbtSearchLogic.SearchQueryOf (state), matches, cursor, token, result.Error);
+
+            bool fresh = matches > _searchCursor;
+            _searchCursor = matches;
+
+            // строка статуса: обязательная форма `search <mode> '<query>': <N> matches, cursor <path>`
+            // — её строит ЧИСТЫЙ `NbtEditScript.SearchStatusText` (тот же текст проверяет s9probe
+            // дословно, поэтому формат UI и проверка на устройстве не могут разъехаться)
+            _searchSummary = NbtEditScript.SearchStatusText (NbtSearchLogic.SearchModeOf (state),
+                                                            NbtSearchLogic.SearchQueryOf (state), matches, cursor);
+
+            // Обход меняет раскрытость узлов (SearchWorker раскрывает по пути и сворачивает обратно),
+            // поэтому плоский список перечитываем всегда.
+            outcome.Rebuild = true;
+            outcome.Failed = !ok || !string.IsNullOrEmpty (result.Error);
+
+            if (outcome.Failed)
+                outcome.Note = "search: " + (result.Error ?? "обход не начался");
+            else
+                outcome.Note = "поиск " + NbtSearchLogic.SearchModeOf (state) + ": совпадений " + matches
+                               + ", курсор " + cursor;
+
+            // `searchall` доводит обход до конца → продолжения нет; состояние аннулируется
+            // (после этого `findnext` корректно даст `error=no_active_search`).
+            if (runAll) {
+                _searchState = null;
+                _searchResult = null;
+                _searchCursor = 0;
+            } else if (fresh && cursor != "-") {
+                // курсор надо ПОКАЗАТЬ в дереве: цепочку родителей раскрываем здесь, в рабочем потоке
+                // (это мутация модели), а подсветку и прокрутку — на UI (`ApplyPendingSelection`).
+                string findError;
+                DataNode docForPath = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+                DataNode found = NbtEditScript.FindByPath (docForPath, cursor, out findError);
+
+                if (found != null) {
+                    RevealNodeCore (found);
+                    outcome.SelectNode = found;
+                }
+            }
+
+            return outcome;
+        }
+
+        // Раскрытие цепочки родителей узла, чтобы он попал в плоский список (`NbtTreeAdapter.Flatten`
+        // показывает ребёнка только при `IsExpanded` родителя). После шага с `TerminateOnDiscover`
+        // обход обычно уже оставил родителей раскрытыми, но после серии `Collapse()` воркера
+        // (полный обход, изменённые узлы) цепочку приходится восстанавливать.
+        private static void RevealNodeCore (DataNode node)
+        {
+            DataNode parent = (node != null) ? node.Parent : null;
+
+            while (parent != null) {
+                if (!parent.IsExpanded) {
+                    try {
+                        parent.Expand ();
+                    } catch (Exception e) {
+                        NbtProbeLog.Failure (NbtSearchLogic.SafeNodePath (parent),
+                                             "reveal: " + e.GetType ().Name + ": " + e.Message);
+                        break;
+                    }
+                }
+
+                parent = parent.Parent;
+            }
+        }
+
+        // UI-поток: подсветка курсора поиска + прокрутка списка. Вызывается из продолжения
+        // `RunModelAction` и из продолжения `OpenDocument` (уже ПОСЛЕ `RebuildTree`, поэтому
+        // позиция берётся по актуальному плоскому списку).
+        private void ApplyPendingSelection ()
+        {
+            DataNode node = _pendingSelection;
+            _pendingSelection = null;
+
+            if (node == null || _treeAdapter == null || !_treeMode)
+                return;
+
+            _treeAdapter.SetSelected (node);
+
+            int position = TreeRowPositionOf (node);
+            if (position >= 0 && _list != null)
+                _list.SetSelection (position);
+        }
+
+        private int TreeRowPositionOf (DataNode node)
+        {
+            if (_treeAdapter == null || node == null)
+                return -1;
+
+            for (int i = 0; i < _treeAdapter.Count; i++) {
+                NbtTreeRow row = _treeAdapter.RowAt (i);
+                if (row != null && ReferenceEquals (row.Node, node))
+                    return i;
+            }
+
+            return -1;
+        }
+
+        // ---- NBTE-REPLACE: замена в ОДНОМ компаунде (`replace:<nodePath>`) ----
+        //
+        // Отказ ЛЮБОГО вида (правил нет / узел не найден / цель не compound) печатается СТРОГО одной
+        // строкой NBTE-REPLACE с `result=error`: у новых видов диагноз домена полезнее общей NBTE-FAIL,
+        // и правило «одно действие = одна строка» не ломается.
+        private ActionOutcome ReplaceCore (ScriptScope scope, string nodePath)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string target = TokenOr (nodePath);
+
+            if (_searchRules == null) {
+                NbtProbeLog.Replaced (target, 0, 0, 0, 0, "error", ErrorNoRules);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "replace: правил нет — сначала ruleset:";
+                return outcome;
+            }
+
+            string findError;
+            DataNode node = NbtEditScript.FindByPath ((scope != null) ? scope.DocRoot : DocumentNode (), nodePath, out findError);
+
+            if (node == null) {
+                NbtProbeLog.Replaced (target, 0, 0, 0, 0, "error", ErrorNodeNotFound + target);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "replace: узел не найден — " + target;
+                return outcome;
+            }
+
+            NbtReplaceOutcome one = NbtSearchLogic.ReplaceOne (_searchRules, node as TagDataNode,
+                                                               ReplacementRootCore (), _deleteMatching);
+
+            string path = (one.TargetPath == "-" || string.IsNullOrEmpty (one.TargetPath))
+                ? NbtSearchLogic.SafeNodePath (node)
+                : one.TargetPath;
+
+            bool ok = string.IsNullOrEmpty (one.Error);
+            NbtProbeLog.Replaced (path, one.Matched, one.Deleted, one.Added, one.Rejected,
+                                  ok ? "ok" : "error", one.Error);
+
+            outcome.Rebuild = true;
+            outcome.Failed = !ok;
+            outcome.Note = ok
+                ? ("replace: " + path + " matched " + one.Matched + ", deleted " + one.Deleted + ", added " + one.Added)
+                : ("replace: " + one.Error);
+
+            if (ok)
+                outcome.SelectNode = node;
+
+            return outcome;
+        }
+
+        // ---- NBTE-REPLACEALL: непрерывная замена (`replaceall[:<nodePath>]`) ----
+        //
+        // ПУСТОЙ путь = тег-корень открытого документа. На КАЖДЫЙ замещённый компаунд печатается
+        // NBTE-REPLACE из discovery-колбэка, и ровно одна итоговая NBTE-REPLACEALL.
+        //
+        // ПОЧЕМУ КОЛБЭК ВЁДЕТСЯ ЗДЕСЬ, А НЕ ВНУТРИ `NbtSearchLogic.ReplaceAll`: этот метод слоя
+        // подставляет СВОЙ колбэк, который вызывает наш (`previous`) ДО своего `ReplaceOne`, а
+        // накопленный `NbtReplaceOutcome` наружу не отдаёт — то есть в момент нашего колбэка счётчики
+        // `matched/deleted/added/rejected` текущего компаунда ещё не существует. Печатать их нулями
+        // означало бы «лог врёт» (запрет фазы S8), поэтому здесь повторяется ТО ЖЕ тело
+        // `ReplaceAll` (BeginRuleSearch + TerminateOnDiscover=false + SearchAll + ReplaceOne на каждом
+        // discovery + NbtReplaceOutcome.Add), но печать идёт после реального исхода замены.
+        private ActionOutcome ReplaceAllCore (ScriptScope scope, string nodePath)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string probe = string.IsNullOrEmpty (nodePath) ? ScopeProbePath (scope) : nodePath;
+
+            if (_searchRules == null) {
+                NbtProbeLog.ReplacedAll (probe, 0, 0, 0, 0, 0, "error", ErrorNoRules);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "replaceall: правил нет — сначала ruleset:";
+                return outcome;
+            }
+
+            DataNode searchRoot;
+
+            if (string.IsNullOrEmpty (nodePath)) {
+                searchRoot = (scope != null && scope.TagsRoot != null) ? scope.TagsRoot : DocumentNode ();
+            } else {
+                string findError;
+                searchRoot = NbtEditScript.FindByPath ((scope != null) ? scope.DocRoot : DocumentNode (), nodePath, out findError);
+
+                if (searchRoot == null) {
+                    NbtProbeLog.ReplacedAll (probe, 0, 0, 0, 0, 0, "error", ErrorNodeNotFound + nodePath);
+                    outcome.Failed = true;
+                    outcome.Rebuild = false;
+                    outcome.Note = "replaceall: узел не найден — " + nodePath;
+                    return outcome;
+                }
+            }
+
+            NbtRuleSearchState state = NbtSearchLogic.BeginRuleSearch (searchRoot, _searchRules, false);
+
+            string gate = NbtSearchLogic.SearchGate (state);
+            if (gate != null) {
+                NbtProbeLog.ReplacedAll (NbtSearchLogic.SafeNodePath (searchRoot), 0, 0, 0, 0, 0, "error", gate);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "replaceall: " + gate;
+                return outcome;
+            }
+
+            NbtReplaceOutcome aggregate = new NbtReplaceOutcome ();
+
+            state.DiscoverHandler = delegate (DataNode node) {
+                NbtReplaceOutcome one = NbtSearchLogic.ReplaceOne (_searchRules, node as TagDataNode,
+                                                                   ReplacementRootCore (), _deleteMatching);
+
+                bool ok = string.IsNullOrEmpty (one.Error);
+                NbtProbeLog.Replaced (one.TargetPath, one.Matched, one.Deleted, one.Added, one.Rejected,
+                                      ok ? "ok" : "error", one.Error);
+
+                aggregate.Add (one);
+            };
+
+            NbtSearchResult swept = new NbtSearchResult ();
+            bool ran = NbtSearchLogic.SearchAll (state, swept);
+
+            string finalError = !string.IsNullOrEmpty (aggregate.Error) ? aggregate.Error : swept.Error;
+            bool okAll = ran && string.IsNullOrEmpty (finalError);
+
+            NbtProbeLog.ReplacedAll (NbtSearchLogic.SafeNodePath (searchRoot), aggregate.Compounds,
+                                     aggregate.Matched, aggregate.Deleted, aggregate.Added, aggregate.Rejected,
+                                     okAll ? "ok" : "error", okAll ? null : finalError);
+
+            // обход непрерывного режима исчерпан, а дерево изменено — старое состояние невалидно
+            ResetSearchRuntime ();
+
+            outcome.Rebuild = true;
+            outcome.Failed = !okAll;
+            outcome.Note = "replaceall: compounds " + aggregate.Compounds + ", deleted " + aggregate.Deleted
+                           + ", added " + aggregate.Added + ", rejected " + aggregate.Rejected;
+            return outcome;
+        }
+
+        // ---- NBTE-REPLSET: множество замен и флаг удаления ----
+        //
+        // Эти операции НЕ трогают дерево документа: меняется отдельный корень замен
+        // (`_replacementRoot`) и флаг `_deleteMatching`. `count` = число тегов замен ПОСЛЕ операции,
+        // для `delmatch` — новое состояние флага (0|1).
+        private ActionOutcome ReplAddCore (ScriptScope scope, string typeToken, string name, string value)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            DataNode repl = ReplacementRootCore ();
+
+            TagType type;
+            if (!NbtEditScript.TryParseTagType (typeToken, out type)) {
+                NbtProbeLog.ReplSet (ReplSetProbePath (scope), NbtProbeLog.ReplOpAdd, name, "-",
+                                     NbtSearchLogic.CountReplacementTags (repl), "error",
+                                     ErrorBadTagType + TokenOr (typeToken));
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "repladd: неизвестный тип тега — " + TokenOr (typeToken);
+                return outcome;
+            }
+
+            string error;
+            // перегрузка с `sizeText` (строка): явный `(string) null` — размера у вида `repladd` нет,
+            // слой сам поставит 0 для `IsSizedType` (массивные замены остаются пустыми: hex-редактор
+            // массивов — фаза S10).
+            bool ok = NbtSearchLogic.AddReplacementTag (repl, type, name, value, (string) null, out error);
+
+            NbtProbeLog.ReplSet (ReplSetProbePath (scope), NbtProbeLog.ReplOpAdd, name, type.ToString (),
+                                 NbtSearchLogic.CountReplacementTags (repl), ok ? "ok" : "error", error);
+
+            outcome.Rebuild = false;
+            outcome.Failed = !ok;
+            outcome.Note = ok ? ("repladd: " + name + " (" + type + ")") : ("repladd: " + error);
+            return outcome;
+        }
+
+        private ActionOutcome ReplDeleteCore (ScriptScope scope, string name)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            DataNode repl = ReplacementRootCore ();
+
+            string error;
+            bool ok = NbtSearchLogic.DeleteReplacementTag (repl, name, out error);
+
+            NbtProbeLog.ReplSet (ReplSetProbePath (scope), NbtProbeLog.ReplOpDel, name, "-",
+                                 NbtSearchLogic.CountReplacementTags (repl), ok ? "ok" : "error", error);
+
+            outcome.Rebuild = false;
+            outcome.Failed = !ok;
+            outcome.Note = ok ? ("repldel: " + name) : ("repldel: " + error);
+            return outcome;
+        }
+
+        private ActionOutcome ReplClearCore (ScriptScope scope)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            DataNode repl = ReplacementRootCore ();
+
+            // копия списка ОБЯЗАТЕЛЬНА: `DeleteNode()` вычищает ребёнка из `Nodes` родителя, а
+            // `DataNodeCollection` — живой `SnapshotList` (легаси умеет snapshot, но итерация по
+            // самой коллекции при мутации не гарантирована).
+            List<DataNode> copy = new List<DataNode> (repl.Nodes);
+            int removed = 0;
+
+            foreach (DataNode child in copy) {
+                TagDataNode tag = child as TagDataNode;
+                if (tag == null)
+                    continue;
+
+                try {
+                    if (tag.DeleteNode ())
+                        removed++;
+                } catch (Exception e) {
+                    NbtProbeLog.Failure (NbtSearchLogic.SafeNodePath (child),
+                                         "replclear: " + e.GetType ().Name + ": " + e.Message);
+                }
+            }
+
+            NbtProbeLog.ReplSet (ReplSetProbePath (scope), NbtProbeLog.ReplOpClear, "-", "-",
+                                 NbtSearchLogic.CountReplacementTags (repl), "ok", null);
+
+            outcome.Rebuild = false;
+            outcome.Note = "replclear: снято " + removed;
+            return outcome;
+        }
+
+        private ActionOutcome DeleteMatchingCore (ScriptScope scope, string flag)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string value = (flag == null) ? "" : flag.Trim ().ToLowerInvariant ();
+
+            if (value != "on" && value != "off") {
+                NbtProbeLog.ReplSet (ReplSetProbePath (scope), NbtProbeLog.ReplOpDelMatch, "-", "-",
+                                     _deleteMatching ? 1 : 0, "error", ErrorBadFlag);
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "delmatch: ожидалось on|off — " + TokenOr (flag);
+                return outcome;
+            }
+
+            _deleteMatching = (value == "on");
+
+            NbtProbeLog.ReplSet (ReplSetProbePath (scope), NbtProbeLog.ReplOpDelMatch, "-", "-",
+                                 _deleteMatching ? 1 : 0, "ok", null);
+
+            outcome.Rebuild = false;
+            outcome.Note = "delmatch: " + (_deleteMatching ? "ON" : "OFF");
+            return outcome;
+        }
+
+        // Признак «операция относится к домену поиска/замены»: такие виды НЕ ищут узел общим
+        // `FindByPath` (их `Path` — режим, тип тега, имя замены или флаг), поэтому ответвляются
+        // ДО S8-ветки, но ПОСЛЕ проверки whitelist (тот же порядок: сначала вид — потом всё остальное).
+        private static bool IsSearchKind (string kind)
+        {
+            switch (kind) {
+                case "ruleset":
+                case "search":
+                case "searchall":
+                case "findnext":
+                case "replace":
+                case "replaceall":
+                case "repladd":
+                case "repldel":
+                case "replclear":
+                case "delmatch":
+                    return true;
+            }
+
+            return false;
+        }
+
+        // Один вид домена поиска → одна NBTE-строка (плюс NBTE-FAIL для отказов вне алфавитов
+        // регэкспов). Возвращает итог для счётчиков скриптового прогона.
+        private ActionOutcome RunSearchActionCore (ScriptScope scope, NbtEditScript.EditAction action)
+        {
+            switch (action.Kind) {
+                case "ruleset":
+                    return RulesetCore (scope, action.Value);
+
+                case "search":
+                    return SearchCore (scope, action.Path, action.Value, false);
+
+                case "searchall":
+                    return SearchCore (scope, action.Path, action.Value, true);
+
+                case "findnext":
+                    return FindNextCore (scope);
+
+                case "replace":
+                    return ReplaceCore (scope, action.Path);
+
+                case "replaceall":
+                    return ReplaceAllCore (scope, action.Path);
+
+                case "repladd":
+                    return ReplAddCore (scope, action.Path, action.Value, action.Extra);
+
+                case "repldel":
+                    return ReplDeleteCore (scope, action.Path);
+
+                case "replclear":
+                    return ReplClearCore (scope);
+
+                case "delmatch":
+                    return DeleteMatchingCore (scope, action.Path);
+
+                default:
+                    // страховка на случай расхождения `IsSearchKind` и `case`-ов
+                    NbtProbeLog.Failure ("nbte-act", NbtEditScript.UnknownOperationError (action.Kind));
+                    ActionOutcome failed = new ActionOutcome ();
+                    failed.Failed = true;
+                    failed.Rebuild = false;
+                    return failed;
+            }
+        }
+
         // ---- мелкая служба операций ----
 
         private NbtClipboardData ReadClipboardSafely ()
@@ -1420,24 +2179,34 @@ namespace NBTExplorer.Android
         }
 
         // ============================================================
-        //  Отладочный вход `nbte-act` (фаза S8)
+        //  Отладочный вход `nbte-act` (фазы S8 + S9b)
         // ============================================================
         //
-        // Синтаксис и разбор — в ЧИСТОМ `NbtEditScript` (его же проверяет headless-зонд s8probe):
-        // `NbtEditScript.Parse` / `TryParseTagType` / `FindByPath`. Здесь остаётся только исполнение:
-        // те же ядра операций (`EditNodeCore`, `RenameNodeCore`, …), что и у кнопок панели, плюс
-        // режим авто-ответа `AndroidFormHost.SetAutoReply` вместо показа диалогов.
+        // Синтаксис и разбор — в ЧИСТОМ `NbtEditScript` (его же проверяют headless-зонды s8probe и
+        // s9probe): `NbtEditScript.Parse` / `TryParseTagType` / `FindByPath`. Здесь остаётся только
+        // исполнение: те же ядра операций (`EditNodeCore`, `RenameNodeCore`, … и ядра S9b
+        // `RulesetCore`/`SearchCore`/`ReplaceCore`/…), что и у кнопок панели/будущего UI, плюс режим
+        // авто-ответа `AndroidFormHost.SetAutoReply` вместо показа диалогов.
         // `docPath` — путь, переданный в `OpenDocument`: во время скриптового прогона поля
         // `_document`/`_treeRoot` ещё НЕ заполнены (их выставит UI-продолжение ПОСЛЕ операций),
-        // поэтому путь для `NBTE-SAVE` приходит из параметра, а корень документа — это `root`.
-        private string RunScriptedActions (DataNode root, string docPath, List<NbtEditScript.EditAction> actions)
+        // поэтому путь для `NBTE-SAVE` приходит из параметра, корень документа — это `root`,
+        // тег-корень — это `tagsRoot` (`result.TagsRoot`), а снимок выбора — `selection` (его читает
+        // UI-поток ДО входа в `Task.Run`).
+        private string RunScriptedActions (DataNode root, string docPath, DataNode tagsRoot,
+                                           DataNode selection, List<NbtEditScript.EditAction> actions)
         {
+            ScriptScope scope = new ScriptScope ();
+            scope.DocRoot = root;
+            scope.DocPath = docPath;
+            scope.TagsRoot = tagsRoot;
+            scope.Selection = selection;
+
             int done = 0;
             int failed = 0;
 
             foreach (NbtEditScript.EditAction action in actions) {
                 try {
-                    if (RunScriptedAction (root, docPath, action))
+                    if (RunScriptedAction (scope, action))
                         done++;
                     else
                         failed++;
@@ -1454,8 +2223,11 @@ namespace NBTExplorer.Android
             return "nbte-act: выполнено " + done + ", отказов " + failed;
         }
 
-        private bool RunScriptedAction (DataNode root, string docPath, NbtEditScript.EditAction action)
+        private bool RunScriptedAction (ScriptScope scope, NbtEditScript.EditAction action)
         {
+            DataNode root = (scope != null) ? scope.DocRoot : null;
+            string docPath = (scope != null) ? scope.DocPath : null;
+
             // ВИД ОПЕРАЦИИ ПРОВЕРЯЕТСЯ ПЕРВЫМ — ДО поиска узла. Иначе на опечатке в виде печаталось
             // `NBTE-FAIL nbte-act frobnicate error=node not found: -` (у неизвестной операции путь не
             // разобран), то есть диагноз описывал следствие, а не причину (поймано смоком S8, §6).
@@ -1469,6 +2241,19 @@ namespace NBTExplorer.Android
                 ActionOutcome saved = SaveDocumentCore (root, docPath);
 
                 return !saved.Failed;
+            }
+
+            // ФАЗА S9b: виды поиска/замены не ищут узел общим `FindByPath` — их `Path` это режим,
+            // тип тега замены, имя замены или флаг. Внутри этих ядер поиск узла (для `replace:` и
+            // `replaceall:`) выполняется тем же `NbtEditScript.FindByPath`, а диагноз уходит в
+            // строку своего домена (NBTE-REPLACE / NBTE-REPLACEALL), а не в NBTE-FAIL.
+            if (IsSearchKind (action.Kind)) {
+                ActionOutcome search = RunSearchActionCore (scope, action);
+
+                if (search.SelectNode != null)
+                    _pendingSelection = search.SelectNode;
+
+                return !search.Failed;
             }
 
             DataNode node = FindNodeByPath (root, action.Path);
@@ -1559,11 +2344,20 @@ namespace NBTExplorer.Android
                 _summary.Text = text ?? "";
         }
 
-        // Текст вверху экрана: заметка о последнем действии + сводка открытого документа + статус.
+        // Текст вверху экрана: заметка о последнем действии + прогресс поиска + сводка открытого
+        // документа + статус.
         private string BuildSummaryText ()
         {
             string status = StatusLine ();
             string head = string.IsNullOrEmpty (_openSummary) ? status : _openSummary + "\n" + status;
+
+            // фаза S9b: ОТДЕЛЬНАЯ строка прогресса поиска (`search <mode> '<query>': <N> matches,
+            // cursor <path>`). В `_statusNote` её держать нельзя: заметка перезаписывается следующим
+            // действием (в скриптовом прогоне её вообще затирает итог `nbte-act: выполнено …`), а
+            // прогресс поиска обязан оставаться видимым — по нему смоук сверяет поиск по
+            // `uiautomator dump`.
+            if (!string.IsNullOrEmpty (_searchSummary))
+                head = head + "\n" + _searchSummary;
 
             if (!string.IsNullOrEmpty (_statusNote))
                 head = _statusNote + "\n" + head;

@@ -2004,6 +2004,830 @@ namespace S9Probe
         }
 
         // ------------------------------------------------------------------
+        //  11b. Разбор новых видов `nbte-act` и строка статуса поиска (фаза S9b-1)
+        // ------------------------------------------------------------------
+
+        // Проверяется ЧИСТЫЙ `NBTExplorer.Android\NbtEditScript.cs` (подключён через <Compile Include>,
+        // тот же исходник, что собирается в APK): whitelist из 18 видов, разбор десяти новых видов с
+        // полями Kind/Path/Value/Extra, негативы и дословный формат статусной строки поиска.
+        // Исполнение видов живёт в `MainActivity` (зондом НЕ компилируется), поэтому здесь проверяется
+        // только контракт разбора/форматов — ровно как в s8probe для S8-видов.
+        private static void SearchScriptChecks ()
+        {
+            Console.WriteLine ("--- новые виды `nbte-act` (S9b-1): whitelist, разбор, статус поиска ---");
+
+            // ---- whitelist ----
+            Eq (NbtEditScript.KnownKinds.Length, 18, "whitelist: 8 видов S8 + 10 видов S9b-1 = 18");
+
+            string[] added = new string[] {
+                "ruleset", "search", "searchall", "findnext", "replace", "replaceall",
+                "repladd", "repldel", "replclear", "delmatch",
+            };
+
+            bool allAdded = true;
+            foreach (string kind in added) {
+                if (Array.IndexOf (NbtEditScript.KnownKinds, kind) < 0)
+                    allAdded = false;
+                if (!NbtEditScript.IsKnownKind (kind))
+                    allAdded = false;
+            }
+            Check (allAdded, "все десять новых видов присутствуют в whitelist и проходят IsKnownKind");
+
+            Check (!NbtEditScript.IsKnownKind ("frobnicate"), "негатив: 'frobnicate' по-прежнему неизвестен");
+            Check (!NbtEditScript.IsKnownKind ("replad"), "негатив: 'replad' (опечатка) неизвестен");
+            Check (!NbtEditScript.IsKnownKind ("searchall2"), "негатив: 'searchall2' неизвестен");
+            Check (NbtEditScript.IsKnownKind ("Ruleset") && NbtEditScript.IsKnownKind (" findnext "),
+                   "регистр и пробелы новых видов не важны (вид нормализуется до поиска узла)");
+
+            // ---- ruleset:<выражение> ----
+            List<NbtEditScript.EditAction> rs = NbtEditScript.Parse ("ruleset:all(byte:Difficulty=7)");
+            Check (rs.Count == 1 && rs[0].Kind == "ruleset" && rs[0].Value == "all(byte:Difficulty=7)"
+                   && rs[0].Path == null && rs[0].Type == null && rs[0].Size == null && rs[0].Extra == null,
+                   "ruleset:<выражение> → Value = выражение целиком, прочие поля не задействованы");
+
+            string spaced = "ruleset:all( int:GameType=0 , string:GameType!contains\"sur\" )";
+            List<NbtEditScript.EditAction> rsSpaced = NbtEditScript.Parse (spaced);
+            Check (rsSpaced.Count == 1 && rsSpaced[0].Value == spaced.Substring ("ruleset:".Length),
+                   "ruleset: пробелы внутри скобок СОХРАНЯЮТСЯ (Value не тримится)");
+            RootRule parsedSpaced;
+            string spacedError;
+            Check (NbtSearchLogic.TryParseRules (rsSpaced[0].Value, out parsedSpaced, out spacedError),
+                   "ruleset: разобранное значение разбирается слоем" + (string.IsNullOrEmpty (spacedError) ? "" : "  [error=" + Show (spacedError) + "]"));
+
+            List<NbtEditScript.EditAction> rsColon = NbtEditScript.Parse ("ruleset:string:Name=a:b");
+            Check (rsColon.Count == 1 && rsColon[0].Value == "string:Name=a:b",
+                   "ruleset: ':' внутри выражения восстанавливается целиком (хвост собирается Rest-ом)");
+
+            List<NbtEditScript.EditAction> rsSemi = NbtEditScript.Parse ("ruleset:all(int:a=1;int:b=2)");
+            Check (rsSemi.Count == 2 && rsSemi[0].Kind == "ruleset" && !NbtEditScript.IsKnownKind (rsSemi[1].Kind),
+                   "правило с ';' внутри спеку РЁЖЕТ её на две операции: вторая — неизвестный вид "
+                   + "(поэтому слой запрещает ';' в выражении, а в смоуке выражение берут в одинарные кавычки)");
+            RootRule semiRule;
+            string semiError;
+            Check (!NbtSearchLogic.TryParseRules ("all(int:a=1;int:b=2)", out semiRule, out semiError)
+                   && semiError == NbtSearchLogic.ErrorSemicolon,
+                   "слой сам отвергает ';' в выражении: '" + NbtSearchLogic.ErrorSemicolon + "'");
+
+            // ---- search / searchall ----
+            List<NbtEditScript.EditAction> sName = NbtEditScript.Parse ("search:name:GameType");
+            Check (sName.Count == 1 && sName[0].Kind == "search" && sName[0].Path == "name"
+                   && sName[0].Value == "GameType", "search:name:<токен> → Path = режим, Value = запрос");
+
+            List<NbtEditScript.EditAction> sValue = NbtEditScript.Parse ("search:value:1.8.3");
+            Check (sValue.Count == 1 && sValue[0].Path == "value" && sValue[0].Value == "1.8.3",
+                   "search:value:<токен> → режим value");
+
+            List<NbtEditScript.EditAction> sRule = NbtEditScript.Parse ("search:rule");
+            Check (sRule.Count == 1 && sRule[0].Path == "rule" && sRule[0].Value == null,
+                   "search:rule → запроса нет (для режима rule он игнорируется)");
+
+            List<NbtEditScript.EditAction> sEmpty = NbtEditScript.Parse ("search:name:");
+            Check (sEmpty.Count == 1 && sEmpty[0].Path == "name" && sEmpty[0].Value == "",
+                   "search:name: (пустой токен) → Value == \"\" — матчает всё (семантика модели, не отказ)");
+
+            List<NbtEditScript.EditAction> sNoMode = NbtEditScript.Parse ("search:");
+            Check (sNoMode.Count == 1 && sNoMode[0].Kind == "search" && sNoMode[0].Path == ""
+                   && sNoMode[0].Value == null,
+                   "негатив разбора: `search:` без режима → Path == \"\" (исполнитель обязан отклонить до обхода)");
+
+            List<NbtEditScript.EditAction> sBare = NbtEditScript.Parse ("search");
+            Check (sBare.Count == 1 && sBare[0].Path == null, "`search` без полей → Path == null");
+
+            List<NbtEditScript.EditAction> saAll = NbtEditScript.Parse ("searchall:name:probe");
+            Check (saAll.Count == 1 && saAll[0].Kind == "searchall" && saAll[0].Path == "name"
+                   && saAll[0].Value == "probe", "searchall:name:<токен> → разобран как поиск до конца");
+
+            List<NbtEditScript.EditAction> saBare = NbtEditScript.Parse ("searchall");
+            Check (saBare.Count == 1 && saBare[0].Kind == "searchall" && saBare[0].Path == null
+                   && saBare[0].Value == null, "searchall без полей → продолжение текущего обхода (Path/Value null)");
+
+            List<NbtEditScript.EditAction> sQuery = NbtEditScript.Parse ("search:value:a:b:c");
+            Check (sQuery.Count == 1 && sQuery[0].Value == "a:b:c",
+                   "search: значение запроса с ':' внутри сохраняется целиком");
+
+            // ---- findnext ----
+            List<NbtEditScript.EditAction> nxt = NbtEditScript.Parse ("findnext");
+            Check (nxt.Count == 1 && nxt[0].Kind == "findnext" && nxt[0].Path == null
+                   && nxt[0].Value == null && nxt[0].Extra == null, "findnext → без полей");
+
+            // ---- replace / replaceall ----
+            List<NbtEditScript.EditAction> rep = NbtEditScript.Parse ("replace:/level.dat/Data/GameRules");
+            Check (rep.Count == 1 && rep[0].Kind == "replace" && rep[0].Path == "/level.dat/Data/GameRules"
+                   && rep[0].Value == null, "replace:<nodePath> → Path = путь компаунда-цели");
+
+            List<NbtEditScript.EditAction> repTrim = NbtEditScript.Parse ("replace : /level.dat/Data ");
+            Check (repTrim.Count == 1 && repTrim[0].Kind == "replace" && repTrim[0].Path == "/level.dat/Data",
+                   "replace: путь тримится, вид — нижний регистр (как в S8)");
+
+            List<NbtEditScript.EditAction> repAllPath = NbtEditScript.Parse ("replaceall:/level.dat/Data/Player");
+            Check (repAllPath.Count == 1 && repAllPath[0].Kind == "replaceall"
+                   && repAllPath[0].Path == "/level.dat/Data/Player", "replaceall:<nodePath> → путь корня обхода");
+
+            List<NbtEditScript.EditAction> repAllBare = NbtEditScript.Parse ("replaceall");
+            Check (repAllBare.Count == 1 && repAllBare[0].Path == null,
+                   "replaceall без пути → Path == null (пустой путь = тег-корень открытого документа)");
+
+            List<NbtEditScript.EditAction> repAllEmpty = NbtEditScript.Parse ("replaceall:");
+            Check (repAllEmpty.Count == 1 && repAllEmpty[0].Path == "",
+                   "replaceall: с пустым путём → Path == \"\" — тоже тег-корень");
+
+            // ---- repladd / repldel / replclear / delmatch ----
+            List<NbtEditScript.EditAction> ra = NbtEditScript.Parse ("repladd:TAG_Byte:Difficulty:7");
+            TagType raType;
+            Check (ra.Count == 1 && ra[0].Kind == "repladd" && ra[0].Path == "TAG_Byte"
+                   && ra[0].Value == "Difficulty" && ra[0].Extra == "7" && ra[0].Type == null,
+                   "repladd:<TagType>:<имя>[:<значение>] → Path=тип, Value=имя, Extra=значение");
+            Check (NbtEditScript.TryParseTagType (ra[0].Path, out raType) && raType == TagType.TAG_BYTE,
+                   "repladd: тип парсится `NbtEditScript.TryParseTagType` (TAG_Byte → TAG_BYTE)");
+
+            List<NbtEditScript.EditAction> raVal = NbtEditScript.Parse ("repladd:TAG_String:probeStr:a:b");
+            Check (raVal.Count == 1 && raVal[0].Value == "probeStr" && raVal[0].Extra == "a:b",
+                   "repladd: значение строковой замены с ':' внутри сохраняется целиком (Extra = хвост)");
+
+            List<NbtEditScript.EditAction> raNoValue = NbtEditScript.Parse ("repladd:TAG_Int:probeI");
+            Check (raNoValue.Count == 1 && raNoValue[0].Value == "probeI" && raNoValue[0].Extra == null,
+                   "repladd без значения → Extra == null (слой создаст тег со значением по умолчанию)");
+
+            List<NbtEditScript.EditAction> raSpaces = NbtEditScript.Parse ("repladd:TAG_Byte : probeB : 5");
+            Check (raSpaces.Count == 1 && raSpaces[0].Path == "TAG_Byte" && raSpaces[0].Value == " probeB "
+                   && raSpaces[0].Extra == " 5",
+                   "repladd: Path (тип) тримится, а имя/значение — НЕТ (пробелы сохраняет слой-валидатор)");
+
+            string errTaken;
+            TagCompoundDataNode replTrimProbe = NbtSearchLogic.CreateReplacementRoot ();
+            Check (NbtSearchLogic.AddReplacementTag (replTrimProbe, TagType.TAG_BYTE, raSpaces[0].Value, raSpaces[0].Extra, 0, out errTaken)
+                   && NbtSearchLogic.CountReplacementTags (replTrimProbe) == 1
+                   && ((TagDataNode) ChildAt (replTrimProbe, 0)).NodeName == "probeB",
+                   "repladd: имя и значение с пробелами принимает слой (`ValidateNewName` тримит имя → probeB)");
+
+            List<NbtEditScript.EditAction> raBad = NbtEditScript.Parse ("repladd:TAG_Banana:x");
+            TagType badType;
+            Check (raBad.Count == 1 && raBad[0].Kind == "repladd" && raBad[0].Path == "TAG_Banana"
+                   && raBad[0].Value == "x" && raBad[0].Extra == null,
+                   "негатив разбора: `repladd:TAG_Banana:x` РАЗБИРАЕТСЯ (Field'ы на месте) …");
+            Check (!NbtEditScript.TryParseTagType (raBad[0].Path, out badType),
+                   "… но тип не проходит TryParseTagType → отказ на уровне исполнителя (NBTE-REPLSET result=error)");
+
+            List<NbtEditScript.EditAction> rd = NbtEditScript.Parse ("repldel:probeStr");
+            Check (rd.Count == 1 && rd[0].Kind == "repldel" && rd[0].Path == "probeStr" && rd[0].Extra == null,
+                   "repldel:<имя> → Path = имя тега замены");
+
+            List<NbtEditScript.EditAction> rc = NbtEditScript.Parse ("replclear");
+            Check (rc.Count == 1 && rc[0].Kind == "replclear" && rc[0].Path == null && rc[0].Value == null,
+                   "replclear → без полей");
+
+            List<NbtEditScript.EditAction> dmOn = NbtEditScript.Parse ("delmatch:on");
+            List<NbtEditScript.EditAction> dmOff = NbtEditScript.Parse ("delmatch:off");
+            Check (dmOn.Count == 1 && dmOn[0].Kind == "delmatch" && dmOn[0].Path == "on"
+                   && dmOff.Count == 1 && dmOff[0].Path == "off",
+                   "delmatch:on|off → Path = флаг");
+
+            List<NbtEditScript.EditAction> dmBad = NbtEditScript.Parse ("delmatch:maybe");
+            Check (dmBad.Count == 1 && dmBad[0].Path == "maybe",
+                   "негатив разбора: `delmatch:maybe` разбирается, флаг вне алфавита отклоняет исполнитель");
+
+            // ---- цепочка: правила → поиск → продолжение → замена → сохранение ----
+            List<NbtEditScript.EditAction> chain = NbtEditScript.Parse (
+                "ruleset:all(byte:Difficulty=7);search:rule;findnext;repladd:TAG_Int:probeI:11;"
+                + "delmatch:off;replace:/level.dat/Data;replaceall;save");
+            Check (chain.Count == 8 && chain[0].Kind == "ruleset" && chain[1].Kind == "search"
+                   && chain[2].Kind == "findnext" && chain[3].Kind == "repladd"
+                   && chain[4].Kind == "delmatch" && chain[5].Kind == "replace"
+                   && chain[6].Kind == "replaceall" && chain[7].Kind == "save",
+                   "цепочка из 8 операций S9b через ';' разбирается в верном порядке (в смоуке — в одинарных кавычках)");
+            Check (chain[3].Path == "TAG_Int" && chain[3].Value == "probeI" && chain[3].Extra == "11",
+                   "в цепочке поля repladd не «съедаются» соседними операциями");
+
+            // ---- S8-виды не задеты полем Extra ----
+            List<NbtEditScript.EditAction> s8edit = NbtEditScript.Parse ("edit:/level.dat/Data/Difficulty:7;save");
+            bool s8Intact = s8edit.Count == 2 && s8edit[0].Kind == "edit"
+                            && s8edit[0].Path == "/level.dat/Data/Difficulty" && s8edit[0].Value == "7"
+                            && s8edit[0].Extra == null && s8edit[1].Kind == "save";
+            Check (s8Intact, "S8-виды разбираются как раньше (Extra == null, поведение S8 не меняется)");
+
+            // ---- статусная строка поиска (её читает uiautomator dump) ----
+            Eq (NbtEditScript.SearchStatusText (NbtSearchLogic.ModeName, "GameType", 3, "/level.dat/Data/GameType"),
+                "search name 'GameType': 3 matches, cursor /level.dat/Data/GameType",
+                "строка статуса поиска — дословно обязательная форма (name)");
+            Eq (NbtEditScript.SearchStatusText (NbtSearchLogic.ModeValue, "1.8.3", 1, "/level.dat/Data/LevelName"),
+                "search value '1.8.3': 1 matches, cursor /level.dat/Data/LevelName",
+                "строка статуса поиска — форма для value (единственное число не склоняется намеренно)");
+            Eq (NbtEditScript.SearchStatusText (NbtSearchLogic.ModeRule, "all(byte:Difficulty=7)", 0, "-"),
+                "search rule 'all(byte:Difficulty=7)': 0 matches, cursor -",
+                "строка статуса поиска: правило + пустой курсор (`-`)");
+            Eq (NbtEditScript.SearchStatusText (NbtSearchLogic.ModeRule, "all( int:a=1 )", 2, ""),
+                "search rule 'all( int:a=1 )': 2 matches, cursor -",
+                "строка статуса: канонический текст правила с пробелами сохраняется, пустой курсор → '-'");
+            Eq (NbtEditScript.SearchStatusText (null, null, 0, null),
+                "search - '': 0 matches, cursor -",
+                "строка статуса: null-поля не роняют формат (mode '-', query '', cursor '-')");
+
+            Console.WriteLine ();
+        }
+
+        // ------------------------------------------------------------------
+        //  11c. Новый формат NBTE-REPLSET (настоящий печататель + регэксп)
+        // ------------------------------------------------------------------
+
+        private static void ReplSetLogChecks ()
+        {
+            Console.WriteLine ("--- NBTE-REPLSET: печать настоящим печатателем и разбор ReplSetRx ---");
+
+            string tag;
+
+            string addOk = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpAdd, "Difficulty", "TAG_BYTE", 1, "ok", null);
+            }, out tag);
+            Eq (tag, "NBTExplorer", "NBTE-REPLSET: тег NBTExplorer");
+            Eq (addOk, "NBTE-REPLSET /level.dat op=add name=Difficulty tagtype=TAG_BYTE count=1 result=ok",
+                "NBTE-REPLSET (add, ok) — дословно");
+            Rx (addOk, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (add) разбирается регэкспом ReplSetRx");
+            Match gad = RxMatch (addOk, NbtProbeLog.ReplSetRx);
+            Check (gad.Success && gad.Groups[1].Value == "/level.dat" && gad.Groups[2].Value == "add"
+                   && gad.Groups[3].Value == "Difficulty" && gad.Groups[4].Value == "TAG_BYTE"
+                   && gad.Groups[5].Value == "1" && gad.Groups[6].Value == "ok",
+                   "NBTE-REPLSET (add): группы docPath/op/name/tagtype/count/result на своих местах");
+
+            string addErr = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpAdd, "Difficulty", "TAG_INT", 1, "error",
+                                     NbtSearchLogic.ErrorReplacementNameTaken ("Difficulty"));
+            });
+            Eq (addErr, "NBTE-REPLSET /level.dat op=add name=Difficulty tagtype=TAG_INT count=1 result=error "
+                        + "error=a_replacement_tag_with_this_name_already_exists:_Difficulty",
+                "NBTE-REPLSET занятая NAME (негатив `repladd`): текст ошибки слоя санитизирован (пробел → _)");
+            Rx (addErr, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (occupied name) разбирается регэкспом");
+
+            string addBadType = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpAdd, "x", "-", 0, "error", "unknown tag type: TAG_Banana");
+            });
+            Eq (addBadType, "NBTE-REPLSET /level.dat op=add name=x tagtype=- count=0 result=error error=unknown_tag_type:_TAG_Banana",
+                "NBTE-REPLSET (неизвестный TagType): tagtype=-, диагностика в error=");
+            Rx (addBadType, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (bad tagtype) разбирается регэкспом");
+
+            string delErr = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpDel, "noSuch", "-", 0, "error", "replacement tag not found: noSuch");
+            });
+            Rx (delErr, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (del, отсутствующее имя) разбирается регэкспом");
+            Match gdl = RxMatch (delErr, NbtProbeLog.ReplSetRx);
+            Check (gdl.Success && gdl.Groups[2].Value == "del" && gdl.Groups[6].Value == "error"
+                   && gdl.Groups[7].Value == "replacement_tag_not_found:_noSuch",
+                   "NBTE-REPLSET op=del: группы op (2), result=error (6) и error (7) на своих местах");
+
+            string clearOk = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpClear, "-", "-", 0, "ok", null);
+            });
+            Eq (clearOk, "NBTE-REPLSET /level.dat op=clear name=- tagtype=- count=0 result=ok",
+                "NBTE-REPLSET (clear): name/tagtype = '-', count = 0 после очистки");
+            Rx (clearOk, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (clear) разбирается регэкспом");
+
+            string delMatchOn = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpDelMatch, "-", "-", 1, "ok", null);
+            });
+            Eq (delMatchOn, "NBTE-REPLSET /level.dat op=delmatch name=- tagtype=- count=1 result=ok",
+                "NBTE-REPLSET (delmatch on): count = новое состояние флага (1)");
+            Rx (delMatchOn, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (delmatch=on) разбирается регэкспом");
+
+            string delMatchOff = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpDelMatch, "-", "-", 0, "ok", null);
+            });
+            Rx (delMatchOff, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (delmatch=off) разбирается регэкспом");
+
+            string delMatchBad = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpDelMatch, "-", "-", 0, "error", "expected 'on' or 'off'");
+            });
+            Eq (delMatchBad, "NBTE-REPLSET /level.dat op=delmatch name=- tagtype=- count=0 result=error error=expected_'on'_or_'off'",
+                "NBTE-REPLSET (delmatch с неверным флагом): count остаётся прежним, диагноз в error=");
+            Rx (delMatchBad, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (bad flag) разбирается регэкспом");
+
+            string dirty = Logged (delegate {
+                NbtProbeLog.ReplSet ("doc path with spaces", NbtProbeLog.ReplOpAdd, "probe name", "TAG_STRING", 2, "ok", null);
+            });
+            Eq (dirty, "NBTE-REPLSET doc_path_with_spaces op=add name=probe_name tagtype=TAG_STRING count=2 result=ok",
+                "NBTE-REPLSET: docPath, name и прочие значения санитизируются (пробел → _)");
+            Rx (dirty, NbtProbeLog.ReplSetRx, "NBTE-REPLSET (санитизированный) разбирается регэкспом");
+
+            // ---- строгое различие семейств: REPLSET не матчится чужими регэкспами ----
+            Check (!Regex.IsMatch (addOk, NbtProbeLog.ReplaceRx), "NBTE-REPLSET НЕ матчится регэкспом NBTE-REPLACE");
+            Check (!Regex.IsMatch (addOk, NbtProbeLog.RulesRx), "NBTE-REPLSET НЕ матчится регэкспом NBTE-RULES");
+            Check (!Regex.IsMatch (addOk, NbtProbeLog.SearchRx), "NBTE-REPLSET НЕ матчится регэкспом NBTE-SEARCH");
+            Check (!Regex.IsMatch (addOk, NbtProbeLog.ReplaceAllRx), "NBTE-REPLSET НЕ матчится регэкспом NBTE-REPLACEALL");
+
+            string realReplace = Logged (delegate { NbtProbeLog.Replaced ("/level.dat/Data", 1, 1, 1, 0, "ok", null); });
+            string realReplaceAll = Logged (delegate { NbtProbeLog.ReplacedAll ("/level.dat", 1, 1, 1, 1, 0, "ok", null); });
+            string realRules = Logged (delegate { NbtProbeLog.Rules ("/level.dat", "all(int:a=1)", 1, 1, 1, "ok", null); });
+            Check (!Regex.IsMatch (realReplace, NbtProbeLog.ReplSetRx), "NBTE-REPLACE НЕ матчится регэкспом ReplSetRx");
+            Check (!Regex.IsMatch (realReplaceAll, NbtProbeLog.ReplSetRx), "NBTE-REPLACEALL НЕ матчится регэкспом ReplSetRx");
+            Check (!Regex.IsMatch (realRules, NbtProbeLog.ReplSetRx), "NBTE-RULES НЕ матчится регэкспом ReplSetRx");
+
+            // ---- count= из РЕАЛЬНОГО множества замен (тот же путь, что у MainActivity S9b) ----
+            TagCompoundDataNode repl = NbtSearchLogic.CreateReplacementRoot ();
+            string err;
+
+            string line0 = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpAdd, "Difficulty", "TAG_BYTE",
+                                     NbtSearchLogic.CountReplacementTags (repl), "ok", null);
+            });
+            Check (line0.Contains ("count=0"), "repladd в пустое множество: count=0 (CountReplacementTags ДО добавления)");
+
+            Check (NbtSearchLogic.AddReplacementTag (repl, TagType.TAG_BYTE, "Difficulty", "7", 0, out err),
+                   "repladd (реальный слой): TAG_Byte Difficulty=7 добавлен");
+            Check (NbtSearchLogic.AddReplacementTag (repl, TagType.TAG_INT, "probeI", "11", 0, out err),
+                   "repladd (реальный слой): TAG_Int probeI=11 добавлен");
+
+            string line2 = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpAdd, "probeI", "TAG_INT",
+                                     NbtSearchLogic.CountReplacementTags (repl), "ok", null);
+            });
+            Check (line2.Contains ("count=2") && Regex.IsMatch (line2, NbtProbeLog.ReplSetRx),
+                   "NBTE-REPLSET из реального множества замен: count=2 (после двух добавлений)");
+
+            bool rejected;
+            rejected = !NbtSearchLogic.AddReplacementTag (repl, TagType.TAG_INT, "probeI", "12", 0, out err);
+            Check (rejected && err == NbtSearchLogic.ErrorReplacementNameTaken ("probeI"),
+                   "repladd занятого имени ОТКЛОНЁН слоем (text = ErrorReplacementNameTaken) — именно это печатает NBTE-REPLSET result=error");
+
+            string lineDup = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpAdd, "probeI", "TAG_INT",
+                                     NbtSearchLogic.CountReplacementTags (repl), "error", err);
+            });
+            Check (lineDup.Contains ("count=2") && lineDup.Contains ("result=error")
+                   && Regex.IsMatch (lineDup, NbtProbeLog.ReplSetRx),
+                   "NBTE-REPLSET (repladd занятого имени): count не изменился (2), result=error, error= разобрать удалось");
+
+            Check (NbtSearchLogic.DeleteReplacementTag (repl, "Difficulty", out err), "repldel: Difficulty удалён из множества");
+            string lineDel = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpDel, "Difficulty", "-",
+                                     NbtSearchLogic.CountReplacementTags (repl), "ok", null);
+            });
+            Check (lineDel.Contains ("op=del") && lineDel.Contains ("count=1") && Regex.IsMatch (lineDel, NbtProbeLog.ReplSetRx),
+                   "NBTE-REPLSET (repldel): count=1 после удаления одного из двух");
+
+            int removed = 0;
+            foreach (DataNode child in new List<DataNode> (repl.Nodes)) {
+                TagDataNode t = child as TagDataNode;
+                if (t != null && t.DeleteNode ())
+                    removed++;
+            }
+            Check (removed == 1 && NbtSearchLogic.CountReplacementTags (repl) == 0,
+                   "replclear перебором ПО КОПИИ списка снял последний тег (count=0, мутация коллекции во время итерации не трогает её)");
+
+            string lineClear = Logged (delegate {
+                NbtProbeLog.ReplSet ("/level.dat", NbtProbeLog.ReplOpClear, "-", "-",
+                                     NbtSearchLogic.CountReplacementTags (repl), "ok", null);
+            });
+            Eq (lineClear, "NBTE-REPLSET /level.dat op=clear name=- tagtype=- count=0 result=ok",
+                "NBTE-REPLSET (replclear) из реального множества — дословно");
+
+            Console.WriteLine ();
+        }
+
+        // ------------------------------------------------------------------
+        //  11d. Флаг IsModified и реальная запись ПОСЛЕ замены (NBTE-* S9b → save:)
+        // ------------------------------------------------------------------
+
+        // Почему это проверяется именно здесь: индикатор `* unsaved changes` в UI и поле
+        // `wasmodified=` строки NBTE-SAVE считаются из `DataNode.IsModified`, а замена в слое
+        // (`NbtSearchLogic.ReplaceOne`) правит ДЕРЕВО ТЕГОВ через `NamedTagContainer.AddTag` +
+        // `SyncTag` (один в один десктопный `FindReplace.ReplaceCurrent:346-352`). Флаг модели
+        // поднимают только удаления (`TagDataNode.DeleteNode` → `IsParentModified`), поэтому
+        // «чисто добавляющая» замена (`delmatch:off` + новые имена) НЕ делает документ изменённым.
+        // Для level.dat это безвредно (`NbtFileDataNode.SaveCore` пишет всё дерево безусловно),
+        // для region-файла — СМЕРТЕЛЬНО для данных: `DataNode.Save()` вызывает `SaveCore` детей
+        // только при `IsModified`, а чанк пишется именно из `RegionChunkDataNode.SaveCore`.
+        private static void ReplacePersistenceChecks ()
+        {
+            Console.WriteLine ("--- замена → флаг IsModified и реальная запись (level.dat против region) ---");
+
+            string err;
+
+            // ---- (1) level.dat: delete-based замена помечает документ изменённым ----
+            string delPath = TempCopy (LevelRel, "mod-del");
+            NbtFileDataNode docDel = NbtFileDataNode.TryCreateFrom (delPath);
+            Check (docDel != null, "мод-проверка 1: копия level.dat открыта");
+            if (docDel != null) {
+                ExpandAll (docDel);
+                DataNode dataDel = TagsRoot (docDel);
+                long difficulty = LongOf ((TagCompoundDataNode) dataDel, "Difficulty");
+
+                RootRule rulesDel;
+                Check (NbtSearchLogic.TryParseRules ("all(byte:Difficulty=" + Num (difficulty) + ")", out rulesDel, out err),
+                       "мод-проверка 1: правило по фактическому Difficulty разобрано");
+
+                TagCompoundDataNode replDel = NbtSearchLogic.CreateReplacementRoot ();
+                Check (NbtSearchLogic.AddReplacementTag (replDel, TagType.TAG_BYTE, "Difficulty", Num (difficulty + 3), 0, out err),
+                       "мод-проверка 1: замена Difficulty = значение+3 добавлена в множество");
+
+                Check (!dataDel.IsModified && !docDel.IsModified, "мод-проверка 1: ДО замены документ не изменён");
+
+                NbtReplaceOutcome delRun = NbtSearchLogic.ReplaceOne (rulesDel, dataDel as TagDataNode, replDel, true);
+                Check (delRun.Deleted >= 1 && delRun.Added >= 1,
+                       "мод-проверка 1: delete-based замена выполнена (deleted=" + Num (delRun.Deleted)
+                       + ", added=" + Num (delRun.Added) + ")");
+                Check (dataDel.IsModified && docDel.IsModified,
+                       "мод-проверка 1: ПОСЛЕ delete-based замены `IsModified` = true и у `Data`, и у корневого узла "
+                       + "→ индикатор `* unsaved changes` появится, NBTE-SAVE даст wasmodified=true");
+
+                docDel.Save ();
+                NbtFileDataNode rereadDel = NbtFileDataNode.TryCreateFrom (delPath);
+                Check (rereadDel != null && LongOf ((TagCompoundDataNode) TagsRoot (rereadDel), "Difficulty") == difficulty + 3,
+                       "мод-проверка 1: перечитывание с диска даёт значение " + Num (difficulty + 3) + " (замена дошла до файла)");
+            }
+
+            // ---- (2) level.dat: «чисто добавляющая» замена НЕ помечает изменённым, но пишется ----
+            string addPath = TempCopy (LevelRel, "mod-add");
+            NbtFileDataNode docAdd = NbtFileDataNode.TryCreateFrom (addPath);
+            Check (docAdd != null, "мод-проверка 2: копия level.dat открыта");
+            if (docAdd != null) {
+                ExpandAll (docAdd);
+                DataNode dataAdd = TagsRoot (docAdd);
+
+                RootRule rulesAdd;
+                Check (NbtSearchLogic.TryParseRules ("all(int:GameType=0)", out rulesAdd, out err),
+                       "мод-проверка 2: правило разобрано (GameType=0 из дампа фикстуры)");
+
+                TagCompoundDataNode replAdd = NbtSearchLogic.CreateReplacementRoot ();
+                Check (NbtSearchLogic.AddReplacementTag (replAdd, TagType.TAG_INT, "probeS9Add", "11", 0, out err),
+                       "мод-проверка 2: замена с НОВЫМ именем добавлена в множество");
+
+                NbtReplaceOutcome addRun = NbtSearchLogic.ReplaceOne (rulesAdd, dataAdd as TagDataNode, replAdd, false);
+                Check (addRun.Deleted == 0 && addRun.Added >= 1,
+                       "мод-проверка 2: delmatch=off и новое имя: удалений нет, добавление есть (added=" + Num (addRun.Added) + ")");
+                Check (!dataAdd.IsModified && !docAdd.IsModified,
+                       "мод-проверка 2 (ЛОВУШКА): чисто добавляющая замена НЕ поднимает IsModified "
+                       + "→ индикатор `* unsaved changes` НЕ появится, а NBTE-SAVE даст wasmodified=false");
+
+                docAdd.Save ();
+                NbtFileDataNode rereadAdd = NbtFileDataNode.TryCreateFrom (addPath);
+                Check (rereadAdd != null && DumpHas (DumpTags (rereadAdd), "probeS9Add"),
+                       "мод-проверка 2: НО файл всё равно записан — перечитывание видит probeS9Add "
+                       + "(NbtFileDataNode.SaveCore пишет всё дерево безусловно, сам `save:` менять не нужно)");
+            }
+
+            // ---- (3) region: чисто добавляющая замена ВНУТРИ чанка теряется при сохранении ----
+            string regPath = TempCopy (RegionRel, "mod-region-add");
+            RegionFileDataNode regAdd = RegionFileDataNode.TryCreateFrom (regPath);
+            Check (regAdd != null, "мод-проверка 3: копия r.0.0.mca открыта");
+            if (regAdd != null) {
+                regAdd.Expand ();
+                DataNode chunk = null;
+                foreach (DataNode c in regAdd.Nodes) {
+                    chunk = c;
+                    break;
+                }
+                Check (chunk != null, "мод-проверка 3: первый чанк получен");
+
+                TagCompoundDataNode level = (chunk != null) ? ChildCompound (chunk, "Level") : null;
+                Check (level != null, "мод-проверка 3: в чанке есть compound `Level`");
+
+                if (level != null) {
+                    RootRule rulesReg;
+                    Check (NbtSearchLogic.TryParseRules ("all(int:probeS9NoSuch=1)", out rulesReg, out err),
+                           "мод-проверка 3: правило заведомо ни в чего не попадает (только добавление)");
+
+                    TagCompoundDataNode replReg = NbtSearchLogic.CreateReplacementRoot ();
+                    Check (NbtSearchLogic.AddReplacementTag (replReg, TagType.TAG_INT, "probeS9Reg", "7", 0, out err),
+                           "мод-проверка 3: замена probeS9Reg добавлена в множество");
+
+                    NbtReplaceOutcome regRun = NbtSearchLogic.ReplaceOne (rulesReg, level as TagDataNode, replReg, false);
+                    Eq (regRun.Matched, 0, "мод-проверка 3: совпадений по правилам нет (matched=0)");
+                    Check (regRun.Added >= 1, "мод-проверка 3: тег всё равно вставлен в чанк (added>=1)");
+                    Check (!chunk.IsModified && !regAdd.IsModified,
+                           "мод-проверка 3 (ЛОВУШКА ПОДТВЕРЖДЕНА): чанк после чисто добавляющей замены НЕ IsModified "
+                           + "→ DataNode.Save() не вызовет RegionChunkDataNode.SaveCore");
+
+                    regAdd.Save ();
+
+                    RegionFileDataNode regReread = RegionFileDataNode.TryCreateFrom (regPath);
+                    Check (regReread != null, "мод-проверка 3: region перечитан свежим экземпляром");
+
+                    bool lostProbe = true;
+                    if (regReread != null) {
+                        List<string> dump = DumpTags (regReread);
+                        lostProbe = !DumpHas (dump, "probeS9Reg");
+                    }
+                    Check (lostProbe,
+                           "мод-проверка 3: после save: probeS9Reg НА ДИСКЕ ОТСУТСТВУЕТ — добавление внутри чанка "
+                           + "теряется (для region нужен delmatch:on, чтобы модель подняла флаг изменённости)");
+                }
+            }
+
+            // ---- (4) region: delete-based замена ВНУТРИ чанка сохраняется ----
+            string reg2Path = TempCopy (RegionRel, "mod-region-del");
+            RegionFileDataNode regDel = RegionFileDataNode.TryCreateFrom (reg2Path);
+            if (regDel != null) {
+                regDel.Expand ();
+                DataNode chunk2 = null;
+                foreach (DataNode c in regDel.Nodes) {
+                    chunk2 = c;
+                    break;
+                }
+                TagCompoundDataNode level2 = (chunk2 != null) ? ChildCompound (chunk2, "Level") : null;
+                Check (level2 != null, "мод-проверка 4: compound `Level` второго экземпляра region получен");
+
+                if (level2 != null) {
+                    // правило по фактическому тегу из `Level` (имя снимаем динамически, фикстуру не правим)
+                    Dictionary<string, TagType> lvlTypes = ChildTypes (level2);
+                    string intName = null;
+                    foreach (KeyValuePair<string, TagType> kvp in lvlTypes) {
+                        if (kvp.Value == TagType.TAG_INT) {
+                            intName = kvp.Key;
+                            break;
+                        }
+                    }
+                    Check (!string.IsNullOrEmpty (intName),
+                           "мод-проверка 4: в `Level` найден TAG_Int-тег для правила: " + Show (intName));
+
+                    if (!string.IsNullOrEmpty (intName)) {
+                        RootRule rulesReg2;
+                        Check (NbtSearchLogic.TryParseRules ("all(int:" + intName + " any)", out rulesReg2, out err),
+                               "мод-проверка 4: правило `int:" + intName + " any` разобрано (оператор `any` — отдельный "
+                               + "токен, НЕ `=any`)" + (string.IsNullOrEmpty (err) ? "" : "  [error=" + Show (err) + "]"));
+
+                        NbtReplaceOutcome regRun2 = NbtSearchLogic.ReplaceOne (rulesReg2, level2 as TagDataNode,
+                                                                              NbtSearchLogic.CreateReplacementRoot (), true);
+                        Check (regRun2.Deleted >= 1, "мод-проверка 4: delmatch:on удалил тег в чанке (deleted>=1)");
+                        Check (chunk2.IsModified && regDel.IsModified,
+                               "мод-проверка 4: delete-based замена подняла IsModified у чанка и region-узла "
+                               + "→ индикатор `* unsaved changes` появится, чанк будет перезаписан");
+
+                        regDel.Save ();
+                        RegionFileDataNode regReread2 = RegionFileDataNode.TryCreateFrom (reg2Path);
+                        bool gone = false;
+                        if (regReread2 != null) {
+                            regReread2.Expand ();
+                            DataNode chunkR = null;
+                            foreach (DataNode c in regReread2.Nodes) {
+                                chunkR = c;
+                                break;
+                            }
+                            TagCompoundDataNode levelR = (chunkR != null) ? ChildCompound (chunkR, "Level") : null;
+                            gone = (levelR != null) && (levelR.NamedTagContainer.GetTagNode (intName) == null);
+                        }
+                        Check (gone, "мод-проверка 4: перечитывание region-файла НЕ содержит удалённый тег "
+                               + intName + " (delete-based замена дошла до диска)");
+                    }
+                }
+            }
+
+            Console.WriteLine ();
+        }
+
+        // ------------------------------------------------------------------
+        //  11e. Сценарий смоука S9b слой-в-слой: предсказанные logcat-строки
+        // ------------------------------------------------------------------
+
+        // Здесь повторяются ПОСЛЕДОВАТЕЛЬНОСТИ вызовов слоя, как их делает `MainActivity`
+        // (`ruleset:` → `search:` → `findnext` → `replaceall`/`replace`), но без Activity:
+        // используются те же `NbtSearchLogic` и те же печататели `NbtProbeLog`. Смысл — зафиксировать
+        // ЭТАЛОННЫЕ строки лога, которые координатор ждёт в `adb logcat -s NBTExplorer`: если слой или
+        // порядок шагов поедут, зонд упадёт ДО прогона на устройстве.
+        private static void SmokeSequenceChecks ()
+        {
+            Console.WriteLine ("--- сценарий смоука S9b: эталонные NBTE-RULES/SEARCH/REPLACE/REPLACEALL ---");
+
+            string level = TempCopy (LevelRel, "smoke");
+            NbtFileDataNode doc = NbtFileDataNode.TryCreateFrom (level);
+            Check (doc != null, "смоук: копия level.dat открыта");
+            if (doc == null) {
+                Console.WriteLine ();
+                return;
+            }
+
+            // ровно тот корень, что даёт `NbtDocumentOpener`: тег-корень `Data`
+            doc.Expand ();
+            DataNode tagsRoot = TagsRoot (doc);
+            Check (tagsRoot != null && tagsRoot is TagCompoundDataNode, "смоук: тег-корень — compound `Data`");
+            string probePath = NbtSearchLogic.SafeNodePath (tagsRoot);
+            Eq (probePath, "/level.dat/Data", "смоук: `<docPath>` строк S9 = NodePath корня поиска (`/level.dat/Data`)");
+
+            long difficulty = LongOf ((TagCompoundDataNode) tagsRoot, "Difficulty");
+            string rulesExpr = "all(byte:Difficulty=" + Num (difficulty) + ")";
+
+            // ---- ruleset: ----
+            RootRule rules;
+            string err;
+            Check (NbtSearchLogic.TryParseRules (rulesExpr, out rules, out err), "смоук: ruleset разобран");
+            string rulesLine = Logged (delegate {
+                NbtProbeLog.Rules (probePath, NbtSearchLogic.FormatRules (rules), NbtSearchLogic.CountLeaves (rules),
+                                   NbtSearchLogic.CountGroups (rules), NbtSearchLogic.MaxDepth (rules), "ok", null);
+            });
+            Eq (rulesLine, "NBTE-RULES /level.dat/Data expr=" + rulesExpr + " leaves=1 groups=1 maxdepth=1 result=ok",
+                "смоук: ЭТАЛОН строки NBTE-RULES после `ruleset:`");
+            Rx (rulesLine, NbtProbeLog.RulesRx, "смоук: NBTE-RULES разбирается RulesRx");
+
+            // ---- search:name:gametype (один шаг) + findnext + findnext ----
+            NbtNameValueSearchState nv = NbtSearchLogic.BeginNameValueSearch (tagsRoot, "gametype", null, true);
+            Eq (NbtSearchLogic.SearchModeOf (nv), NbtSearchLogic.ModeName, "смоук: SearchModeOf для токена имени = name");
+            Eq (NbtSearchLogic.SearchQueryOf (nv), "gametype", "смоук: SearchQueryOf = сам токен");
+            Eq (NbtSearchLogic.SearchGate (nv), null, "смоук: гейт пройден (тег-корень searchable)");
+
+            NbtSearchResult r1 = new NbtSearchResult ();
+            Check (NbtSearchLogic.SearchStep (nv, out r1), "смоук: search:name — шаг 1 выполнен");
+            string step1 = NbtEditScript.SearchStatusText (NbtSearchLogic.SearchModeOf (nv), NbtSearchLogic.SearchQueryOf (nv),
+                                                           r1.Matches, r1.LastPath);
+            string log1 = Logged (delegate {
+                NbtProbeLog.Search (NbtSearchLogic.SafeNodePath (nv.RootNode), NbtSearchLogic.SearchModeOf (nv),
+                                    NbtSearchLogic.SearchQueryOf (nv), r1.Matches, r1.LastPath,
+                                    NbtSearchLogic.SearchResultToken (r1), r1.Error);
+            });
+            Eq (log1, "NBTE-SEARCH /level.dat/Data mode=name query=gametype matches=1 cursor=/level.dat/Data/GameType result=ok",
+                "смоук: ЭТАЛОН первой NBTE-SEARCH (`search:name:gametype`)");
+            Eq (step1, "search name 'gametype': 1 matches, cursor /level.dat/Data/GameType",
+                "смоук: ЭТАЛОН статусной строки после `search:name:gametype` (виден в uiautomator dump)");
+            Rx (log1, NbtProbeLog.SearchRx, "смоук: NBTE-SEARCH (ok) разбирается SearchRx");
+
+            NbtSearchResult r2 = new NbtSearchResult ();
+            Check (NbtSearchLogic.SearchStep (nv, out r2), "смоук: findnext — шаг 2 выполнен");
+            string log2 = Logged (delegate {
+                NbtProbeLog.Search (NbtSearchLogic.SafeNodePath (nv.RootNode), NbtSearchLogic.SearchModeOf (nv),
+                                    NbtSearchLogic.SearchQueryOf (nv), r2.Matches, r2.LastPath,
+                                    NbtSearchLogic.SearchResultToken (r2), r2.Error);
+            });
+            Eq (log2, "NBTE-SEARCH /level.dat/Data mode=name query=gametype matches=2 cursor=/level.dat/Data/Player/playerGameType result=ok",
+                "смоук: ЭТАЛОН второй NBTE-SEARCH (`findnext`): совпадений 2, курсор углубился в Player");
+            Check (r2.Matches == 2 && r2.LastMatchIndex == 1,
+                   "смоук: счётчик накопительный (matches=2), индекс текущего совпадения = 1");
+
+            NbtSearchResult r3 = new NbtSearchResult ();
+            Check (NbtSearchLogic.SearchStep (nv, out r3), "смоук: findnext — шаг 3 выполнен");
+            string log3 = Logged (delegate {
+                NbtProbeLog.Search (NbtSearchLogic.SafeNodePath (nv.RootNode), NbtSearchLogic.SearchModeOf (nv),
+                                    NbtSearchLogic.SearchQueryOf (nv), r3.Matches, r3.LastPath,
+                                    NbtSearchLogic.SearchResultToken (r3), r3.Error);
+            });
+            Eq (log3, "NBTE-SEARCH /level.dat/Data mode=name query=gametype matches=2 cursor=/level.dat/Data/Player/playerGameType result=end",
+                "смоук: ЭТАЛОН третьей NBTE-SEARCH: совпадений больше нет → result=end, курсор НЕ двигается");
+            string step3 = NbtEditScript.SearchStatusText (NbtSearchLogic.SearchModeOf (nv), NbtSearchLogic.SearchQueryOf (nv),
+                                                           r3.Matches, r3.LastPath);
+            Eq (step3, "search name 'gametype': 2 matches, cursor /level.dat/Data/Player/playerGameType",
+                "смоук: статус после `result=end` не меняется по числу совпадений");
+
+            // ---- search:rule по тем же правилам ----
+            NbtRuleSearchState rs = NbtSearchLogic.BeginRuleSearch (tagsRoot, rules, true);
+            Eq (NbtSearchLogic.SearchModeOf (rs), NbtSearchLogic.ModeRule, "смоук: SearchModeOf правила = rule");
+            Eq (NbtSearchLogic.SearchQueryOf (rs), rulesExpr, "смоук: SearchQueryOf правила = канонический текст");
+
+            NbtSearchResult rr = new NbtSearchResult ();
+            Check (NbtSearchLogic.SearchAll (rs, rr), "смоук: searchall:rule выполнен");
+            string logRule = Logged (delegate {
+                NbtProbeLog.Search (NbtSearchLogic.SafeNodePath (rs.RootNode), NbtSearchLogic.SearchModeOf (rs),
+                                    NbtSearchLogic.SearchQueryOf (rs), rr.Matches, rr.LastPath,
+                                    NbtSearchLogic.SearchResultToken (rr), rr.Error);
+            });
+            Eq (logRule, "NBTE-SEARCH /level.dat/Data mode=rule query=" + rulesExpr
+                         + " matches=1 cursor=/level.dat/Data result=end",
+                "смоук: ЭТАЛОН NBTE-SEARCH для `searchall:rule` (матчится ОДИН компаунд `Data`, сразу end)");
+            Rx (logRule, NbtProbeLog.SearchRx, "смоук: NBTE-SEARCH (rule) разбирается SearchRx");
+
+            // ---- replace:<nodePath> (один компаунд, delmatch on + замена Difficulty) ----
+            TagCompoundDataNode repl = NbtSearchLogic.CreateReplacementRoot ();
+            long newDifficulty = difficulty + 5;
+            Check (NbtSearchLogic.AddReplacementTag (repl, TagType.TAG_BYTE, "Difficulty", Num (newDifficulty), 0, out err),
+                   "смоук: repladd:TAG_Byte:Difficulty:" + Num (newDifficulty));
+            string replLine = Logged (delegate {
+                NbtProbeLog.ReplSet (NbtSearchLogic.SafeNodePath (doc), NbtProbeLog.ReplOpAdd, "Difficulty", "TAG_BYTE",
+                                     NbtSearchLogic.CountReplacementTags (repl), "ok", null);
+            });
+            Eq (replLine, "NBTE-REPLSET /level.dat op=add name=Difficulty tagtype=TAG_BYTE count=1 result=ok",
+                "смоук: ЭТАЛОН NBTE-REPLSET после `repladd` (docPath = путь узла документа, count=1)");
+            Rx (replLine, NbtProbeLog.ReplSetRx, "смоук: NBTE-REPLSET разбирается ReplSetRx");
+
+            string replDelMatch = Logged (delegate {
+                NbtProbeLog.ReplSet (NbtSearchLogic.SafeNodePath (doc), NbtProbeLog.ReplOpDelMatch, "-", "-", 1, "ok", null);
+            });
+            Eq (replDelMatch, "NBTE-REPLSET /level.dat op=delmatch name=- tagtype=- count=1 result=ok",
+                "смоук: ЭТАЛОН NBTE-REPLSET после `delmatch:on` (count = состояние флага)");
+
+            NbtReplaceOutcome one = NbtSearchLogic.ReplaceOne (rules, tagsRoot as TagDataNode, repl, true);
+            string replaceLine = Logged (delegate {
+                NbtProbeLog.Replaced (one.TargetPath, one.Matched, one.Deleted, one.Added, one.Rejected,
+                                      string.IsNullOrEmpty (one.Error) ? "ok" : "error", one.Error);
+            });
+            Eq (replaceLine, "NBTE-REPLACE /level.dat/Data matched=1 deleted=1 added=1 rejected=0 result=ok",
+                "смоук: ЭТАЛОН NBTE-REPLACE для `replace:/level.dat/Data` (delmatch:on)");
+            Rx (replaceLine, NbtProbeLog.ReplaceRx, "смоук: NBTE-REPLACE разбирается ReplaceRx");
+            Eq (LongOf ((TagCompoundDataNode) tagsRoot, "Difficulty"), newDifficulty,
+                "смоук: фактическое значение Difficulty стало " + Num (newDifficulty));
+            Check (tagsRoot.IsModified && doc.IsModified, "смоук: после delete-based замены документ IsModified (`* unsaved changes`)");
+
+            // ---- негативы, которые обязан напечатать слой (и их же печатает MainActivity) ----
+            string noRules = Logged (delegate {
+                NbtProbeLog.Search (probePath, NbtSearchLogic.ModeRule, "-", 0, "-", "error", "no search rules configured");
+            });
+            Eq (noRules, "NBTE-SEARCH /level.dat/Data mode=rule query=- matches=0 cursor=- result=error error=no_search_rules_configured",
+                "смоук: ЭТАЛОН негатива `search:rule` без правил (пробелы → _)");
+            Rx (noRules, NbtProbeLog.SearchRx, "смоук: негатив `no search rules` разбирается SearchRx");
+
+            string noSearch = Logged (delegate {
+                NbtProbeLog.Search (probePath, NbtSearchLogic.ModeRule, "-", 0, "-", "error", "no active search");
+            });
+            Eq (noSearch, "NBTE-SEARCH /level.dat/Data mode=rule query=- matches=0 cursor=- result=error error=no_active_search",
+                "смоук: ЭТАЛОН негатива `findnext` без активного поиска");
+            Rx (noSearch, NbtProbeLog.SearchRx, "смоук: негатив `no active search` разбирается SearchRx");
+
+            NbtReplaceOutcome notCompound = NbtSearchLogic.ReplaceOne (rules, ChildByName (tagsRoot, "Difficulty") as TagDataNode,
+                                                                       repl, true);
+            string badTarget = Logged (delegate {
+                NbtProbeLog.Replaced (notCompound.TargetPath, notCompound.Matched, notCompound.Deleted,
+                                      notCompound.Added, notCompound.Rejected, "error", notCompound.Error);
+            });
+            Eq (badTarget, "NBTE-REPLACE /level.dat/Data/Difficulty matched=0 deleted=0 added=0 rejected=0 result=error "
+                           + "error=replacement_target_is_not_a_compound_tag",
+                "смоук: ЭТАЛОН негатива `replace` по НЕ-компаунду (скаляр Difficulty)");
+            Rx (badTarget, NbtProbeLog.ReplaceRx, "смоук: негатив `not a compound` разбирается ReplaceRx");
+
+            string badRules = Logged (delegate {
+                RootRule tmp;
+                string badErr;
+                bool okParse = NbtSearchLogic.TryParseRules ("all(byte:Difficulty=)", out tmp, out badErr);
+                NbtProbeLog.Rules (probePath, "all(byte:Difficulty=)", -1, -1, -1,
+                                   okParse ? "ok" : "error", okParse ? null : badErr);
+            });
+            Check (badRules.StartsWith ("NBTE-RULES /level.dat/Data expr=all(byte:Difficulty=) leaves=-1 groups=-1 maxdepth=-1 result=error error="),
+                   "смоук: префикс негатива битого выражения правил (счётчики -1, далее текст слоя)"
+                   + "  [строка=" + Show (badRules) + "]");
+            Rx (badRules, NbtProbeLog.RulesRx, "смоук: негатив битых правил разбирается RulesRx");
+            Check (badRules.Contains ("error=") && badRules.Contains ("result=error"),
+                   "смоук: в негативе битых правил есть result=error и непустой error=");
+
+            // ---- repladd с занятым именем ----
+            string takenErr;
+            bool taken = !NbtSearchLogic.AddReplacementTag (repl, TagType.TAG_BYTE, "Difficulty", "1", 0, out takenErr);
+            string takenLine = Logged (delegate {
+                NbtProbeLog.ReplSet (NbtSearchLogic.SafeNodePath (doc), NbtProbeLog.ReplOpAdd, "Difficulty", "TAG_BYTE",
+                                     NbtSearchLogic.CountReplacementTags (repl), taken ? "error" : "ok", takenErr);
+            });
+            Eq (takenLine, "NBTE-REPLSET /level.dat op=add name=Difficulty tagtype=TAG_BYTE count=1 result=error "
+                           + "error=a_replacement_tag_with_this_name_already_exists:_Difficulty",
+                "смоук: ЭТАЛОН негатива `repladd` с занятым именем (count не изменился)");
+            Rx (takenLine, NbtProbeLog.ReplSetRx, "смоук: негатив занятого имени разбирается ReplSetRx");
+
+            // ---- replaceall: непрерывный режим, как его ведёт MainActivity ----
+            string level2 = TempCopy (LevelRel, "smoke-all");
+            NbtFileDataNode doc2 = NbtFileDataNode.TryCreateFrom (level2);
+            Check (doc2 != null, "смоук: вторая копия level.dat открыта (replaceall)");
+            if (doc2 != null) {
+                ExpandAll (doc2);
+                DataNode data2 = TagsRoot (doc2);
+
+                RootRule rulesAll;
+                Check (NbtSearchLogic.TryParseRules ("any(byte:Difficulty any,short:Health any)", out rulesAll, out err),
+                       "смоук: правило `any(byte:Difficulty any,short:Health any)` разобрано (ловит два компаунда: "
+                       + "`Data` и `Data/Player`)" + (string.IsNullOrEmpty (err) ? "" : "  [error=" + Show (err) + "]"));
+
+                TagCompoundDataNode replAll = NbtSearchLogic.CreateReplacementRoot ();
+                Check (NbtSearchLogic.AddReplacementTag (replAll, TagType.TAG_INT, "probeS9All", "1", 0, out err),
+                       "смоук: repladd:TAG_Int:probeS9All:1 для replaceall");
+
+                NbtRuleSearchState st = NbtSearchLogic.BeginRuleSearch (data2, rulesAll, false);
+                NbtReplaceOutcome agg = new NbtReplaceOutcome ();
+                st.DiscoverHandler = delegate (DataNode node) {
+                    NbtReplaceOutcome part = NbtSearchLogic.ReplaceOne (rulesAll, node as TagDataNode, replAll, false);
+                    NbtProbeLog.Replaced (part.TargetPath, part.Matched, part.Deleted, part.Added, part.Rejected,
+                                          string.IsNullOrEmpty (part.Error) ? "ok" : "error", part.Error);
+                    agg.Add (part);
+                };
+                NbtSearchResult swept = new NbtSearchResult ();
+                Log.Clear ();
+                Check (NbtSearchLogic.SearchAll (st, swept), "смоук: replaceall: обход выполнен");
+                Check (swept.Ended, "смоук: replaceall: обход доведён до конца (Ended)");
+
+                // СНАЧАЛА снимаем все строки обхода (печататели внутри колбэка), ПОТОМ печатаем
+                // итог: `Logged ()` очищает буфер перехвата, иначе покомпаундные строки потеряются.
+                List<string> sweptLines = Log.Snapshot ();
+                Check (CountDumpLines (sweptLines, "NBTE-REPLACE /level.dat/Data matched=1 deleted=0 added=1 rejected=0 result=ok") == 1,
+                       "смоук: NBTE-REPLACE для `Data` напечатана ровно один раз из discovery-колбэка"
+                       + "  [всего строк обхода=" + Num (sweptLines.Count) + "]");
+                Check (CountDumpLines (sweptLines, "NBTE-REPLACE /level.dat/Data/Player matched=1 deleted=0 added=1 rejected=0 result=ok") == 1,
+                       "смоук: NBTE-REPLACE для `Data/Player` напечатана ровно один раз (второй замещённый компаунд)");
+
+                string allLine = Logged (delegate {
+                    NbtProbeLog.ReplacedAll (NbtSearchLogic.SafeNodePath (data2), agg.Compounds, agg.Matched,
+                                             agg.Deleted, agg.Added, agg.Rejected,
+                                             string.IsNullOrEmpty (agg.Error) ? "ok" : "error", agg.Error);
+                });
+                Eq (agg.Compounds, 2, "смоук: replaceall обработал ровно 2 компаунда (`Data` и `Data/Player`)");
+                Eq (agg.Matched, 2, "смоук: replaceall: matched=2 (Difficulty в Data, Health в Player)");
+                Eq (agg.Deleted, 0, "смоук: replaceall c delmatch=off и НОВЫМ именем замены: удалений нет");
+                Eq (agg.Added, 2, "смоук: replaceall: added=2 (probeS9All в оба компаунда)");
+                Eq (agg.Rejected, 0, "смоук: replaceall: rejected=0 (имя probeS9All свободно в обоих)");
+                Eq (allLine, "NBTE-REPLACEALL /level.dat/Data compounds=2 matched=2 deleted=0 added=2 rejected=0 result=ok",
+                    "смоук: ЭТАЛОН NBTE-REPLACEALL для `replaceall` после delmatch:off + repladd");
+                Rx (allLine, NbtProbeLog.ReplaceAllRx, "смоук: NBTE-REPLACEALL разбирается ReplaceAllRx");
+                Check (!Regex.IsMatch (allLine, NbtProbeLog.ReplaceRx),
+                       "смоук: строка NBTE-REPLACEALL не матчается ReplaceRx (разные семейства не путаются)");
+                Check (CountDumpLines (sweptLines, "NBTE-REPLACEALL") == 0,
+                       "смоук: внутри обхода NBTE-REPLACEALL НЕ печатается — ровно одна итоговая строка");
+
+                List<string> dumpAll = DumpTags (doc2);
+                Check (CountDumpLines (dumpAll, "probeS9All|TAG_INT") == 2,
+                       "смоук: в дереве появились оба probeS9All (added=2 подтверждён дампом)");
+            }
+
+            Console.WriteLine ();
+        }
+
+        // ------------------------------------------------------------------
         //  12. Регион-фикстура: поиск по дереву region-узлов
         // ------------------------------------------------------------------
 
@@ -2149,6 +2973,10 @@ namespace S9Probe
                 StepwiseChecks ();
                 ReplacementChecks ();
                 LogLineChecks ();
+                SearchScriptChecks ();
+                ReplSetLogChecks ();
+                ReplacePersistenceChecks ();
+                SmokeSequenceChecks ();
                 RegionChecks ();
                 SourceDisciplineChecks ();
             } finally {

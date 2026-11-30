@@ -29,6 +29,30 @@ namespace NBTExplorer.Android
     //   paste:<nodePath>
     //   save                               — сохранить корень открытого документа
     //
+    // ---------- фаза S9b-1: поиск, правила и замена (исполнение — `MainActivity`) ----------
+    //
+    //   ruleset:<выражение правил>         — установить набор правил; `<выражение>` ЦЕЛИКОМ уходит в
+    //                                        `Value` (грамматику и валидацию знает `NbtSearchLogic`).
+    //                                        `;` внутри выражения запрещён САМИМ слоем
+    //                                        (`NbtSearchLogic.ErrorSemicolon`), поэтому разбор
+    //                                        спеки на `;` безопасен. На устройстве выражение берут в
+    //                                        ОДИНАРНЫЕ кавычки, если в нём есть пробелы.
+    //   search:<mode>[:<query>]            — запуск обхода; `<mode>` ∈ name|value|rule (в `Path`),
+    //                                        `<query>` — в `Value` (для `rule` игнорируется)
+    //   searchall[:<mode>[:<query>]]       — тот же запуск, но обход доводится до конца
+    //   findnext                           — продолжение текущего обхода (полей нет)
+    //   replace:<nodePath>                 — замена в ОДНОМ компаунде
+    //   replaceall[:<nodePath>]            — непрерывная замена; пустой путь = тег-корень документа
+    //   repladd:<TagType>:<имя>[:<значение>] — `Path` = TagType, `Value` = имя, `Extra` = значение
+    //   repldel:<имя>                      — `Path` = имя тега замены
+    //   replclear                          — очистить множество замен (полей нет)
+    //   delmatch:<on|off>                  — флаг «удалять совпавшие теги перед вставкой замен»
+    //
+    // Поля новых видов: `Path` тримится (в `adb shell` пробелы вокруг ':' — обычное дело), `Value` и
+    // `Extra` — НЕТ: у значений тегов и у выражений правил пробелы значимы. Разбор НЕ печатает и НЕ
+    // валидирует режимы/типы — неизвестный `<mode>` или `<TagType>` отсекаются исполнителем там же,
+    // где и прочие отказы (одна NBTE-FAIL/NBTE-* строка с диагнозом на операцию).
+    //
     // Вид операции — только из whitelist `KnownKinds`; неизвестный вид отклоняется ДО поиска узла
     // (`IsKnownKind` → `NBTE-FAIL nbte-act error=unknown operation: <вид>`).
     //
@@ -98,8 +122,17 @@ namespace NBTExplorer.Android
         // диагноз был бы «node not found: …» — он описывает следствие (у неизвестной операции нет
         // разобранного пути), а не причину, и на устройстве именно так и печаталось (поймано смоком
         // S8, report.md §6).
+        //
+        // ФАЗА S9b-1: к восьми S8-видам добавлены десять видов поиска/замены (`ruleset` … `delmatch`).
+        // ИТОГО 18. Замечание по ТЗ: в постановке задачи указано «ровно 17», но там же перечислены
+        // ДЕСЯТЬ новых имён (ruleset, search, searchall, findnext, replace, replaceall, repladd,
+        // repldel, replclear, delmatch), а 8 + 10 = 18; все десять нужны для заявленных смоук-
+        // последовательностей (`delmatch:off` + `repladd`, `replace` по конкретному компаунду), поэтому
+        // реализован полный перечень из ТЗ, а число — фактическое. Проверка количества — в s8probe.
         public static readonly string[] KnownKinds = new[] {
             "edit", "rename", "create", "delete", "copy", "cut", "paste", "save",
+            "ruleset", "search", "searchall", "findnext", "replace", "replaceall",
+            "repladd", "repldel", "replclear", "delmatch",
         };
 
         public static bool IsKnownKind (string kind)
@@ -132,6 +165,10 @@ namespace NBTExplorer.Android
             public string Value;
             public string Type;
             public string Size;
+
+            // фаза S9b-1: третий смысловой слот. У `repladd:<TagType>:<имя>[:<значение>]` это ЗНАЧЕНИЕ
+            // тега замены (имя лежит в `Value`). Для остальных видов не используется.
+            public string Extra;
         }
 
         // Разбор `nbte-act`-спеки. НЕ печатает ничего: неизвестная операция остаётся в списке
@@ -190,6 +227,65 @@ namespace NBTExplorer.Android
                     case "save":
                         break;
 
+                    // ---- фаза S9b-1: поиск, правила, замена, множество замен ----
+
+                    case "ruleset":
+                        // ВСЁ, что после первого `:`, — выражение правил целиком: внутри него `:`
+                        // (вид правила), `,`, скобки и кавычки, поэтому хвост собирается `Rest`-ом.
+                        // НЕ тримится: пробелы внутри скобок допустимы грамматикой (`all( int:a=1 )`).
+                        if (parts.Length >= 2)
+                            action.Value = Rest (parts, 1);
+                        break;
+
+                    case "search":
+                    case "searchall":
+                        // `Path` = режим (name|value|rule, нормализует исполнитель), `Value` = запрос.
+                        // у `searchall` оба поля факультативны: без режима продолжение идёт тем же
+                        // состоянием, которое уже активно.
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        if (parts.Length >= 3)
+                            action.Value = Rest (parts, 2);
+                        break;
+
+                    case "findnext":
+                        break;
+
+                    case "replace":
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
+                    case "replaceall":
+                        // путь факультативен: пусто → тег-корень открытого документа
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
+                    case "repladd":
+                        // repladd:<TagType>:<имя>[:<значение>] — имя НЕ тримится и НЕ склеивается
+                        // (имя тега замены не может содержать ':'), значение — хвост целиком
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        if (parts.Length >= 3)
+                            action.Value = parts[2];
+                        if (parts.Length >= 4)
+                            action.Extra = Rest (parts, 3);
+                        break;
+
+                    case "repldel":
+                        if (parts.Length >= 2)
+                            action.Path = Rest (parts, 1).Trim ();
+                        break;
+
+                    case "replclear":
+                        break;
+
+                    case "delmatch":
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
                     default:
                         break;
                 }
@@ -198,6 +294,31 @@ namespace NBTExplorer.Android
             }
 
             return actions;
+        }
+
+        // Строка ПРОГРЕССА ПОИСКА для статусной области UI (фаза S9b-1). Формат зафиксирован и
+        // проверяется зондом s9probe ДОСЛОВНО, потому что именно по нему смоук на устройстве сверяет
+        // прогресс поиска в `uiautomator dump` (текст `TextView` — единственный наблюдаемый источник).
+        //
+        //   search <mode> '<query>': <N> matches, cursor <path>
+        //
+        // `<mode>` — токен `NbtSearchLogic.SearchModeOf` (name|value|rule), `<query>` —
+        // `NbtSearchLogic.SearchQueryOf` (для правил — канонический текст), `<path>` —
+        // `NbtSearchLogic.SafeNodePath`/`NbtSearchResult.LastPath`, пустое → `-`. Печатается БЕЗ
+        // санитизации: это UI-строка, а не logcat-поле, пробелы в запросе правила сохраняют.
+        public static string SearchStatusText (string mode, string query, int matches, string cursorPath)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder ();
+            sb.Append ("search ");
+            sb.Append (string.IsNullOrEmpty (mode) ? "-" : mode);
+            sb.Append (" '");
+            sb.Append (query ?? "");
+            sb.Append ("': ");
+            sb.Append (matches.ToString (System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append (" matches, cursor ");
+            sb.Append (string.IsNullOrEmpty (cursorPath) ? "-" : cursorPath);
+
+            return sb.ToString ();
         }
 
         // Тип тега по ИМЕНИ (`TAG_Int`, регистронезависимо). Числовые формы (`3`) и TAG_END НЕ

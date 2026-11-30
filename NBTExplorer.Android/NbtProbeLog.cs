@@ -201,37 +201,67 @@ namespace NBTExplorer.Android
         // как `\S+`. Регэкспы ниже — публичные константы ЭТОГО файла: `scripts\verify\s9probe` сверяет
         // перехваченные строки ИМИ, а не своей копией (ловушка «проверяется копия форматов» — §6).
         //
+        // ВАЖНО про первое поле (`<docPath>`) ВСЕХ строк S9 (зафиксировано фазой S9b-1 смоком):
+        // это ПУТЬ КОРНЯ ПОИСКА, то есть `DataNode.NodePath` узла, от которого запущен обход
+        // (выбранный узел, если он `CanSearchNode`, иначе тег-корень документа — для `level.dat`
+        // это `/level.dat/Data`), снятый через `NbtSearchLogic.SafeNodePath` и дополнительно
+        // санитизированный этим печатателем. Это НЕ путь файла из `nbte-open` (его печатает
+        // NBTE-OPEN/NBTE-SAVE/NBTE-TREE): у S9-строк первое поле обязано совпадать с деревом, по
+        // которому шёл обход, иначе `cursor=`/`matched=` нельзя соотнести с узлом.
+        //
         //   NBTE-RULES <docPath> expr=<sanitized-expr> leaves=<N> groups=<G> maxdepth=<D> result=<ok|error> [error=<sanitized>]
         //       итог разбора/применения выражения правил к документу: `expr` — КАНОНИЧЕСКИЙ текст
         //       дерева (`NbtSearchLogic.FormatRules`), leaves/groups/maxdepth — счётчики
-        //       `CountLeaves`/`CountGroups`/`MaxDepth` (maxdepth = -1 у пустого дерева), result=error
-        //       — ошибка валидации (`;`, незакрытая скобка, нечисловое значение и т.п.);
+        //       `CountLeaves`/`CountGroups`/`MaxDepth` (maxdepth = -1 у пустого дерева; при
+        //       `result=error` ВСЕ ТРИ счётчика = -1), result=error
+        //       — ошибка валидации (`;`, незакрытая скобка, нечисловое значение и т.п.); при отказе
+        //       прежний набор правил СОХРАНЯЕТСЯ, а в `expr` печатается ВХОДНАЯ строка;
         //   NBTE-SEARCH <docPath> mode=<name|value|rule> query=<sanitized> matches=<N> cursor=<sanitized-nodePath|-> result=<ok|end|cancel|error> [error=<sanitized>]
         //       один шаг/серия обхода: `mode` — из `NbtSearchLogic.SearchModeOf` (`-` не печатается: он
         //       всегда возвращает один из трёх токенов), `query` — `SearchQueryOf` (при обоих токенах
         //       простого поиска они склеены `&`), `cursor` — путь последнего совпадения (`-` если
         //       совпадений нет), result-токены — из `SearchResultToken`: ok — обход продолжается,
-        //       end — достигнут конец результатов, cancel — отменён, error — обход не начинался;
+        //       end — достигнут конец результатов, cancel — отменён (в скриптовом режиме НЕ печатается),
+        //       error — обход не начинался (гейт `CanSearchNode`, нет правил, нет активного поиска);
         //   NBTE-REPLACE <compoundPath> matched=<N> deleted=<D> added=<A> rejected=<R> result=<ok|error> [error=<sanitized>]
         //       замена в ОДНОМ компаунде (`NbtSearchLogic.ReplaceOne`): matched — сколько детей
         //       совпало с правилами, deleted/added — снятые и вставленные теги, rejected — сколько раз
         //       `AddTag` вернул false (имя занято; легаси-факт, см. шапку `NbtSearchLogic.cs`);
         //   NBTE-REPLACEALL <docPath> compounds=<C> matched=<N> deleted=<D> added=<A> rejected=<R> result=<ok|error> [error=<sanitized>]
         //       непрерывный режим (`ReplaceAll`): compounds — сколько компаундов обработано (агрегат
-        //       по всем строкам NBTE-REPLACE, если они тоже печатаются).
+        //       по всем строкам NBTE-REPLACE, если они тоже печатаются);
+        //   NBTE-REPLSET <docPath> op=<add|del|clear|delmatch> name=<имя|-> tagtype=<TAG_X|-> count=<N> result=<ok|error> [error=<sanitized>]
+        //       изменение МНОЖЕСТВА ЗАМЕН (не дерева документа!): `op` — вид (`repladd` → add,
+        //       `repldel` → del, `replclear` → clear, `delmatch` → delmatch), `name`/`tagtype` —
+        //       запрошенные имя и тип (`-`, если поля у вида отсутствуют: clear/delmatch), `count` —
+        //       ЧИСЛО тегов в множестве замен ПОСЛЕ операции (`NbtSearchLogic.CountReplacementTags`),
+        //       а для `op=delmatch` — новое состояние флага (0|1). При отказе `count` = прежнее
+        //       состояние, `error` — текст слоя.
         //
-        //   ^NBTE-RULES (\S+) expr=(\S+) leaves=(\d+) groups=(\d+) maxdepth=(-?\d+) result=(ok|error)(?: error=(\S+))?$
+        //   ^NBTE-RULES (\S+) expr=(\S+) leaves=(-?\d+) groups=(-?\d+) maxdepth=(-?\d+) result=(ok|error)(?: error=(\S+))?$
+        //       ВСЕ ТРИ счётчика при `result=error` равны `-1` (`MainActivity.RulesetCore`), поэтому и
+        //       leaves/groups допускают знак минуса: иначе регэксп не разбирал бы собственную
+        //       негативную строку приложения (проверено зондом s9probe).
         //   ^NBTE-SEARCH (\S+) mode=(name|value|rule) query=(\S+) matches=(\d+) cursor=(\S+) result=(ok|end|cancel|error)(?: error=(\S+))?$
         //   ^NBTE-REPLACE (\S+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$
         //   ^NBTE-REPLACEALL (\S+) compounds=(\d+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$
+        //   ^NBTE-REPLSET (\S+) op=(add|del|clear|delmatch) name=(\S+) tagtype=(\S+) count=(-?\d+) result=(ok|error)(?: error=(\S+))?$
         //
-        // NBTE-REPLACE и NBTE-REPLACEALL различаются регэкспами строго: после `NBTE-REPLACE` обязателен
-        // пробел, поэтому строка REPLACEALL не матчится первым регэкспом (проверено зондом).
+        // NBTE-REPLACE, NBTE-REPLACEALL и NBTE-REPLSET различаются регэкспами строго: после
+        // `NBTE-REPLACE` обязателен пробел, а `NBTE-REPLSET` отличается и префиксом, поэтому ни одна
+        // из трёх строк не матчится чужим регэкспом (проверено зондом s9probe).
 
-        public const string RulesRx = @"^NBTE-RULES (\S+) expr=(\S+) leaves=(\d+) groups=(\d+) maxdepth=(-?\d+) result=(ok|error)(?: error=(\S+))?$";
+        public const string RulesRx = @"^NBTE-RULES (\S+) expr=(\S+) leaves=(-?\d+) groups=(-?\d+) maxdepth=(-?\d+) result=(ok|error)(?: error=(\S+))?$";
         public const string SearchRx = @"^NBTE-SEARCH (\S+) mode=(name|value|rule) query=(\S+) matches=(\d+) cursor=(\S+) result=(ok|end|cancel|error)(?: error=(\S+))?$";
         public const string ReplaceRx = @"^NBTE-REPLACE (\S+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$";
         public const string ReplaceAllRx = @"^NBTE-REPLACEALL (\S+) compounds=(\d+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$";
+        public const string ReplSetRx = @"^NBTE-REPLSET (\S+) op=(add|del|clear|delmatch) name=(\S+) tagtype=(\S+) count=(-?\d+) result=(ok|error)(?: error=(\S+))?$";
+
+        // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
+        public const string ReplOpAdd = "add";
+        public const string ReplOpDel = "del";
+        public const string ReplOpClear = "clear";
+        public const string ReplOpDelMatch = "delmatch";
 
         public static void Rules (string docPath, string expr, int leaves, int groups, int maxDepth, string result, string error)
         {
@@ -286,6 +316,25 @@ namespace NBTExplorer.Android
                           + " deleted=" + deleted.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " added=" + added.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " rejected=" + rejected.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + Safe (Fallback (result, "error"));
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        // Изменение МНОЖЕСТВА ЗАМЕН (фаза S9b): корень замен — отдельное дерево тегов-источников,
+        // а не узел открытого документа. `<docPath>` — тот же путь корня поиска, что у NBTE-RULES/
+        // NBTE-SEARCH (см. форматы выше), `count` — число тегов замен ПОСЛЕ операции, а для
+        // `op=delmatch` — новое состояние флага удаления (0|1).
+        public static void ReplSet (string docPath, string op, string name, string tagType, int count, string result, string error)
+        {
+            string line = "NBTE-REPLSET " + Safe (Fallback (docPath, "-"))
+                          + " op=" + Safe (Fallback (op, "-"))
+                          + " name=" + Safe (Fallback (name, "-"))
+                          + " tagtype=" + Safe (Fallback (tagType, "-"))
+                          + " count=" + count.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " result=" + Safe (Fallback (result, "error"));
 
             if (!string.IsNullOrEmpty (error))

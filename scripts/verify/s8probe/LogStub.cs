@@ -40,6 +40,14 @@ namespace Android.Util
             return (_tags.Count == 0) ? null : _tags[_tags.Count - 1];
         }
 
+        // Снимок ВСЕХ перехваченных строк КОПИЕЙ: последовательности вида `replaceall` печатают по
+        // строке на каждый шаг, поэтому проверять надо весь диапазон, а не `Last ()` (и чтобы
+        // последующий `Clear ()` не стёр уже снятые данные).
+        public static List<string> Snapshot ()
+        {
+            return new List<string> (_lines);
+        }
+
         public static int Count
         {
             get { return _lines.Count; }

@@ -664,7 +664,22 @@ namespace S8Probe
 
             // ---- whitelist видов операций (правка по итогам смока S8: диагноз «node not found»
             //      на опечатке в виде врал о причине; отказ обязан идти ДО поиска узла) ----
-            Check (NbtEditScript.KnownKinds.Length == 8, "whitelist видов: ровно 8 операций");
+            //
+            // ФАЗА S9b-1: whitelist расширен с 8 до 18 — добавлены десять видов поиска/замены
+            // (`ruleset`, `search`, `searchall`, `findnext`, `replace`, `replaceall`, `repladd`,
+            // `repldel`, `replclear`, `delmatch`). Замечание по ТЗ: в постановке S9b-1 написано
+            // «итог — ровно 17», но там же перечислены ДЕСЯТЬ новых имён, а 8 + 10 = 18; все десять
+            // требуются смоук-последовательностями (`delmatch:off` + `repladd`, `replace` по
+            // конкретному компаунду), поэтому реализован полный перечень, а число здесь — фактическое.
+            Check (NbtEditScript.KnownKinds.Length == 18, "whitelist видов: ровно 18 операций (8 из S8 + 10 из S9b-1)");
+            Check (NbtEditScript.KnownKinds.Length == 8 + 10, "whitelist: прежние 8 S8-видов сохранены без вытеснения");
+
+            string[] s8Kinds = new string[] { "edit", "rename", "create", "delete", "copy", "cut", "paste", "save" };
+            bool allS8Present = true;
+            foreach (string kind in s8Kinds)
+                if (Array.IndexOf (NbtEditScript.KnownKinds, kind) < 0)
+                    allS8Present = false;
+            Check (allS8Present, "все восемь S8-видов остались в whitelist (поведение S8 не меняется)");
 
             foreach (string kind in NbtEditScript.KnownKinds) {
                 Check (NbtEditScript.IsKnownKind (kind), "whitelist принимает '" + kind + "'");

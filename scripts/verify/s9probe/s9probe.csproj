@@ -38,6 +38,7 @@
     <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
     <Compile Include="..\..\..\NBTExplorer.Android\NbtSearchLogic.cs" />
     <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
     <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
     <Compile Include="..\s8probe\LogStub.cs" />
   </ItemGroup>
