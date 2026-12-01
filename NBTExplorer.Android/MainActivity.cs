@@ -17,6 +17,12 @@ using Substrate.Nbt;
 using OsEnvironment = Android.OS.Environment;
 using AndroidUri = Android.Net.Uri;
 
+// Алиас ОБЯЗАТЕЛЕН: `RootNamespace = NBTExplorer.Android` означает, что внутри namespace
+// `NBTExplorer.Android` идентификатор `Android` разрешается во вложенное пространство имён, а не в
+// global::Android (CS0234 на `Android.Text.InputTypes`), поэтому имена из `Android.Text` заводятся
+// коротким именем на уровне файла (тот же приём, что `OsEnvironment`/`AndroidUri` выше, report.md §6).
+using InputTypes = Android.Text.InputTypes;
+
 namespace NBTExplorer.Android
 {
     // Главный экран: два режима в одном `ListView` — браузер файлов и дерево тегов открытого документа.
@@ -44,6 +50,18 @@ namespace NBTExplorer.Android
     //     выбранный узел; несохранённые изменения помечены `*` в статусной строке;
     //   * отладочный extra `nbte-act <операции через ';'>` прогоняет ТЕ ЖЕ пути без тапов по диалогам
     //     (режим авто-ответа `AndroidFormHost.AutoReply`), см. `NbtEditScript.Parse`.
+    //
+    // ФАЗА S9b-2 (интерактивная панель поиска; кнопки вызывают ТЕ ЖЕ ядра, что и `nbte-act`):
+    //   * отдельный ряд с кнопкой `Search` (активна, когда у открытого документа есть корень поиска —
+    //     `NbtSearchLogic.IsSearchable`, посчитанный рабочим потоком) и скрытая панель из двух рядов:
+    //     `EditText` + `Find` + `Next`, затем `mode: name|value|rule` + `Replace` + `Replace all` +
+    //     `Del match: off|on` + `Close`;
+    //   * `Next`/`Replace` активны только при живом обходе (`_searchState != null`), то есть после
+    //     `result=end` ядро гасит их само; `Find`/`Replace all` — при открытом документе;
+    //   * в сводке две строки поиска: прогресс `search <mode> '<query>': N matches, cursor <path>`
+    //     (С9b-1) и состояние панели `search mode: …, del match: …, replacements: N` (S9b-2);
+    //   * редактор правил и редактор замен — С9b-2b: панель корректно работает и без правил, отказ
+    //     виден как `NBTE-SEARCH … error=no_search_rules_configured` + заметка/Toast ядра.
     //
     // Имя Java-класса задано ЯВНО (`Name = "ru.specter.nbtexplorerapk.MainActivity"`), чтобы activity
     // запускалась из `am start -n ru.specter.nbtexplorerapk/ru.specter.nbtexplorerapk.MainActivity`.
@@ -98,6 +116,38 @@ namespace NBTExplorer.Android
         private Button _deleteAction;
         private Button _saveAction;
         private Button _doneAction;
+
+        // Панель поиска фазы S9b-2. Кнопка `Search` — отдельным рядом (как `Storage access`): в ряд
+        // навигации она не влезает, а девять кнопок панели действий S8 трогать нельзя. Сама панель
+        // скрыта (`ViewStates.Gone`) до нажатия `Search`; `Close` прячет её, НЕ сбрасывая состояние
+        // обхода (иначе `Next` после повторного открытия панели потерял бы курсор).
+        private Button _searchAction;
+        private LinearLayout _searchPanel;
+        private EditText _searchQuery;
+        private Button _findAction;
+        private Button _findNextAction;
+        private Button _modeAction;
+        private Button _replaceAction;
+        private Button _replaceAllAction;
+        private Button _delMatchAction;
+        private Button _closeSearchAction;
+
+        // Признак «у открытого документа есть корень поиска» (`NbtSearchLogic.IsSearchable`).
+        // Считается ТОЛЬКО рабочим потоком в `CaptureActionState` (`CanSearchNode` — свойство модели),
+        // на UI попадает уже bool; сам обработчик клика модель не читает.
+        private bool _canSearchDocument;
+
+        // Признак «обход ИСЧЕРПАН» (`result=end`). Ядро обнуляет `_searchState` только у `searchall`
+        // и `replaceall`; ОДИН шаг с `result=end` оставляет обход живым (курсор на последнем
+        // совпадении), поэтому для панели исчерпанность снимается отдельно — по итогу последнего
+        // шага, посчитанному в рабочем потоке (`CaptureSearchEndState`).
+        private bool _searchEnded;
+
+        // Кэш числа тегов замен для статусной строки: `CountReplacementTags` — это `Nodes.Count`
+        // отдельного дерева замен (без `Expand()` и без IO), но на время занятого рабочего потока
+        // значение не пересчитывается: список могут менять параллельно (`repladd`/`replclear` — это
+        // фаза S9b-2b), а статусная строка не имеет права уронить UI исключением.
+        private int _replacementCountCache;
 
         private FileBrowserAdapter _adapter;
         private NbtTreeAdapter _treeAdapter;
@@ -315,6 +365,63 @@ namespace NBTExplorer.Android
 
             root.AddView (perm);
 
+            // РЯД КНОПКИ ПОИСКА (фаза S9b-2). Отдельный ряд — по той же причине, что и `Storage
+            // access`: в навигационный ряд четвёртой кнопкой она уже не помещается (строка режется).
+            // Активность выставляет `ApplyActionState` по флагу `CanSearch`, посчитанному рабочим
+            // потоком (панель доступна только когда открыт документ с search-возможностью).
+            LinearLayout searchRow = new LinearLayout (this);
+            searchRow.Orientation = Orientation.Horizontal;
+
+            _searchAction = MakeSearchAction (searchRow, Resource.String.act_search, delegate { DoOpenSearch (); });
+
+            root.AddView (searchRow);
+
+            // ПАНЕЛЬ ПОИСКА (фаза S9b-2): два ряда.
+            //   ряд 1 — поле запроса + `Find` + `Next`;
+            //   ряд 2 — `Mode` (в подписи текущий режим) + `Replace` + `Replace all` + `Del match` +
+            //           `Close`.
+            // Ряд из пяти кнопок с weight=1 — тот же приём, что `actions1`/`actions2` фазы S8: на
+            // узком экране строка из пяти подписей иначе не помещается.
+            _searchPanel = new LinearLayout (this);
+            _searchPanel.Orientation = Orientation.Vertical;
+            _searchPanel.Visibility = ViewStates.Gone;
+
+            LinearLayout search1 = new LinearLayout (this);
+            search1.Orientation = Orientation.Horizontal;
+
+            _searchQuery = new EditText (this);
+            _searchQuery.Hint = GetString (Resource.String.hint_search);
+            _searchQuery.SetTextSize (ComplexUnitType.Sp, 12f);
+            _searchQuery.SetSingleLine (true);
+
+            // Тип ввода — константа СРАЗУ нужного типа: `TextView.InputType` в привязке Mono.Android
+            // 34 имеет тип `Android.Text.InputTypes`, а не int (числовой флаг даёт CS0266, §6 S8).
+            // Пишется коротким именем-алиасом: `Android.Text.…` внутри namespace `NBTExplorer.Android`
+            // разрешилось бы во вложенное пространство имён (CS0234, §6 S6).
+            _searchQuery.InputType = InputTypes.ClassText;
+
+            // Поле получает вес 2 против 1 у `Find`/`Next`: одной трети ширины на ввод имени тега не
+            // хватает, кнопки же короткими подписями занимают ровно своё.
+            search1.AddView (_searchQuery, new LinearLayout.LayoutParams (0, ViewGroup.LayoutParams.WrapContent, 2f));
+
+            _findAction = MakeSearchAction (search1, Resource.String.act_find, delegate { DoFind (); });
+            _findNextAction = MakeSearchAction (search1, Resource.String.act_next, delegate { DoFindNext (); });
+
+            _searchPanel.AddView (search1);
+
+            LinearLayout search2 = new LinearLayout (this);
+            search2.Orientation = Orientation.Horizontal;
+
+            _modeAction = MakeSearchAction (search2, Resource.String.act_mode_name, delegate { CycleSearchMode (); });
+            _replaceAction = MakeSearchAction (search2, Resource.String.act_replace, delegate { DoReplace (); });
+            _replaceAllAction = MakeSearchAction (search2, Resource.String.act_replace_all, delegate { DoReplaceAll (); });
+            _delMatchAction = MakeSearchAction (search2, Resource.String.act_del_match_off, delegate { DoDelMatch (); });
+            _closeSearchAction = MakeSearchAction (search2, Resource.String.act_close, delegate { DoCloseSearch (); });
+
+            _searchPanel.AddView (search2);
+
+            root.AddView (_searchPanel);
+
             // ПАНЕЛЬ ДЕЙСТВИЙ ФАЗЫ S8. Скрыта до долгого тапа. Две строки вместо девяти кнопок
             // в одной: на узком экране строка не помещается, а ТЗ требует неактивные кнопки
             // держать видимыми (`Enabled = false`, не скрывать).
@@ -370,6 +477,26 @@ namespace NBTExplorer.Android
             button.Text = GetString (labelRes);
             button.SetTextSize (ComplexUnitType.Sp, 12f);
             button.SetSingleLine (true);
+            button.Enabled = false;
+            button.Click += delegate { handler (); };
+
+            row.AddView (button, new LinearLayout.LayoutParams (0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            return button;
+        }
+
+        // Кнопка панели поиска: тот же стиль, что `MakeAction` (подпись ИЗ `strings.xml`, по умолчанию
+        // выключена, вес 1), но compact — вторым рядом идут пять кнопок (≈74 dp на кнопку на узком
+        // экране), поэтому шрифт 11 sp, снят `minWidth` и урезан горизонтальный отступ. Подпись всё
+        // равно обязана быть ресурсной: по ней кнопка ищется в `uiautomator dump` (report.md §6).
+        private Button MakeSearchAction (LinearLayout row, int labelRes, Action handler)
+        {
+            Button button = new Button (this);
+            button.Text = GetString (labelRes);
+            button.SetTextSize (ComplexUnitType.Sp, 11f);
+            button.SetSingleLine (true);
+            button.SetMinWidth (0);
+            button.SetPadding (Dp (2), button.PaddingTop, Dp (2), button.PaddingBottom);
             button.Enabled = false;
             button.Click += delegate { handler (); };
 
@@ -500,6 +627,11 @@ namespace NBTExplorer.Android
                 if (_actionPanel != null)
                     _actionPanel.Visibility = ViewStates.Gone;
 
+                // фаза S9b-2: смена каталога — панель поиска тоже прячем (документ относится к
+                // прежнему каталогу, а висящая панель с рабочими кнопками search-домена осталась бы
+                // над списком чужого каталога).
+                HideSearchPanel ();
+
                 NbtProbeLog.Listing (dir, dirs, files);
             } catch (Exception e) {
                 SetSummary ("LIST FAILED " + dir + " " + e.GetType ().Name + ": " + e.Message);
@@ -626,6 +758,11 @@ namespace NBTExplorer.Android
             _filesButton.Enabled = true;
 
             RebuildTree ();
+
+            // фаза S9b-2: возврат в дерево из браузера (кнопка `Tree`) обязан возвращать и панель
+            // поиска в рабочее состояние: `ShowBrowser` гасит кнопки, а `ApplyActionState` здесь не
+            // вызывается (обращения к модели нет, и оно не нужно — `_canSearchDocument` не менялся).
+            ApplySearchActionState ();
         }
 
         // Возврат в режим браузера: список текущего каталога перечисляется заново (одна NBTE-LIST),
@@ -637,6 +774,11 @@ namespace NBTExplorer.Android
 
             if (_actionPanel != null)
                 _actionPanel.Visibility = ViewStates.Gone;
+
+            // фаза S9b-2: в браузере панель поиска не нужна (`Find`/`Replace` работают над деревом
+            // тегов); состояние обхода при этом НЕ сбрасывается — возврат в дерево кнопкой `Tree`
+            // продолжает тот же курсор.
+            HideSearchPanel ();
 
             if (!string.IsNullOrEmpty (_currentDir))
                 Navigate (_currentDir);
@@ -764,6 +906,13 @@ namespace NBTExplorer.Android
 
             if (_actionPanel != null)
                 _actionPanel.Visibility = ViewStates.Gone;
+
+            // фаза S9b-2: панель поиска скрывается вместе с документом; флаг «есть корень поиска»
+            // снимается ЗДЕСЬ же, иначе кнопка `Search` осталась бы активной над каталогом, где
+            // открывать уже нечего (`ApplyActionState` пересчитает его только при следующем
+            // обращении к модели).
+            _canSearchDocument = false;
+            HideSearchPanel ();
         }
 
         // ============================================================
@@ -795,6 +944,10 @@ namespace NBTExplorer.Android
             public bool CanCut;
             public bool CanDelete;
             public bool CanSave;
+
+            // фаза S9b-2: есть ли у открытого документа КОРЕНЬ ПОИСКА (`CanSearchNode` выбранного
+            // узла / тег-корня / узла документа) — по этому флагу активна кнопка `Search`.
+            public bool CanSearch;
         }
 
         private bool BeginBusy (string what)
@@ -807,6 +960,11 @@ namespace NBTExplorer.Android
 
             _busy = true;
             SetActionsEnabled (false);
+
+            // фаза S9b-2: кнопки панели поиска гасятся на время рабочего потока отдельным методом —
+            // девять кнопок S8 при этом не затрагиваются (они переживают работу панели поиска).
+            SetSearchActionsEnabled (false);
+
             _statusNote = "running: " + what;
             SetSummary (BuildSummaryText ());
 
@@ -835,6 +993,11 @@ namespace NBTExplorer.Android
             DataNode doc = DocumentNode ();
             DataNode selection = _selected;
 
+            // фаза S9b-2: снимок полей (НЕ свойств модели) нужен расчёту `CanSearch` в рабочем
+            // потоке — `SearchScopeRoot`/`IsSearchable` читают `CanSearchNode`, поэтому с UI-потока
+            // их вызывать нельзя (правило фазы S8).
+            ScriptScope scope = CaptureScope ();
+
             Task.Run (delegate {
                 ActionOutcome outcome;
 
@@ -847,7 +1010,7 @@ namespace NBTExplorer.Android
                     outcome.Failed = true;
                 }
 
-                ActionState state = CaptureActionState (outcome.DropSelection ? null : selection, doc);
+                ActionState state = CaptureActionState (outcome.DropSelection ? null : selection, doc, scope);
                 ActionOutcome captured = outcome;
 
                 RunOnUiThread (delegate {
@@ -890,8 +1053,13 @@ namespace NBTExplorer.Android
             DataNode doc = DocumentNode ();
             DataNode selection = _selected;
 
+            // фаза S9b-2: возможности панели поиска считаются по ТОМУ ЖЕ снимку корня поиска, что и
+            // операции кнопок (`SearchScopeRoot`), — иначе `Search` могла бы быть активна для узла,
+            // который её кнопки потом не сумеют обработать.
+            ScriptScope scope = CaptureScope ();
+
             Task.Run (delegate {
-                ActionState state = CaptureActionState (selection, doc);
+                ActionState state = CaptureActionState (selection, doc, scope);
 
                 RunOnUiThread (delegate {
                     EndBusy ();
@@ -901,7 +1069,7 @@ namespace NBTExplorer.Android
             });
         }
 
-        private static ActionState CaptureActionState (DataNode node, DataNode doc)
+        private static ActionState CaptureActionState (DataNode node, DataNode doc, ScriptScope scope)
         {
             ActionState state = new ActionState ();
 
@@ -916,6 +1084,12 @@ namespace NBTExplorer.Android
             }
 
             state.CanSave = (doc != null);
+
+            // фаза S9b-2: searchable-флаг считается здесь, а не в обработчике клика:
+            // `NbtSearchLogic.IsSearchable` — это `DataNode.CanSearchNode` (свойство модели), и брать
+            // его с UI-потока нельзя. Корень берётся тот же, что у ядер (`SearchScopeRoot`):
+            // выбранный узел → тег-корень → узел документа.
+            state.CanSearch = NbtSearchLogic.IsSearchable (SearchScopeRoot (scope));
 
             return state;
         }
@@ -934,6 +1108,14 @@ namespace NBTExplorer.Android
             _deleteAction.Enabled = state.CanDelete;
             _saveAction.Enabled = state.CanSave;
             _doneAction.Enabled = (_actionPanel != null && _actionPanel.Visibility == ViewStates.Visible);
+
+            // фаза S9b-2: панель поиска обновляется ТОГДА ЖЕ, когда обновляется панель действий —
+            // так она получает и посчитанный рабочим потоком флаг `CanSearch`, и актуальный признак
+            // живого обхода (`_searchState`) после каждого поиска/замены. Девять кнопок S8 при этом
+            // остаются нетронутыми.
+            _canSearchDocument = state.CanSearch;
+            UpdateSearchLabels ();
+            ApplySearchActionState ();
         }
 
         private void SetActionsEnabled (bool enabled)
@@ -950,6 +1132,112 @@ namespace NBTExplorer.Android
             _deleteAction.Enabled = enabled;
             _saveAction.Enabled = enabled;
             _doneAction.Enabled = enabled;
+        }
+
+        // ---- фаза S9b-2: активность кнопок панели поиска ----
+
+        // Временное гашение кнопок панели поиска на время рабочего потока (`BeginBusy`). Отдельно от
+        // `SetActionsEnabled`: панель поиска живёт независимо от панели действий S8, а «реальная»
+        // активность возвращается через `ApplySearchActionState`.
+        private void SetSearchActionsEnabled (bool enabled)
+        {
+            if (_findAction == null)
+                return;
+
+            _findAction.Enabled = enabled;
+            _findNextAction.Enabled = enabled;
+            _modeAction.Enabled = enabled;
+            _replaceAction.Enabled = enabled;
+            _replaceAllAction.Enabled = enabled;
+            _delMatchAction.Enabled = enabled;
+            _closeSearchAction.Enabled = enabled;
+            _searchAction.Enabled = enabled && _canSearchDocument;
+        }
+
+        // Активность кнопок панели поиска — по УЖЕ ГОТОВЫМ признакам (никаких обращений к модели):
+        //   * `Search`       — документ открыт, показан режим дерева и рабочий поток свободен
+        //                      (`_canSearchDocument` посчитан в `CaptureActionState`);
+        //   * `Find` / `Replace all` / `Mode` / `Del match` — рабочий поток свободен и есть корень
+        //                      поиска (`Replace all` работает и без активного обхода: он сам запускает
+        //                      непрерывный проход от тег-корня);
+        //   * `Next` / `Replace` — живой обход И курсор не исчерпан: `_searchState != null` и не
+        //                      `_searchEnded`. Ядро обнуляет `_searchState` на `runAll` (`searchall`,
+        //                      `replaceall`), но ОДИН шаг с `result=end` оставляет обход живым, поэтому
+        //                      исчерпанность снимается отдельным флагом (`CaptureSearchEndState`,
+        //                      считается в рабочем потоке);
+        //   * `Close`        — пока панель видна (закрытие не отменяет рабочий поток и не сбрасывает
+        //                      состояние).
+        // На устройстве проверяется дампом: у выключенной кнопки `enabled="false"` при сохранённом
+        // `text=` (скрывать их нельзя — то же правило, что у девяти кнопок S8).
+        private void ApplySearchActionState ()
+        {
+            if (_findAction == null)
+                return;
+
+            bool idle = !_busy;
+            bool docReady = idle && _treeMode && _canSearchDocument;
+            bool live = docReady && (_searchState != null) && !_searchEnded;
+
+            _searchAction.Enabled = docReady;
+            _findAction.Enabled = docReady;
+            _replaceAllAction.Enabled = docReady;
+            _modeAction.Enabled = docReady;
+            _delMatchAction.Enabled = docReady;
+            _findNextAction.Enabled = live;
+            _replaceAction.Enabled = live;
+            _closeSearchAction.Enabled = SearchPanelVisible ();
+        }
+
+        // Рабочий поток: «исчерпан ли обход» после операции панели. Проверяется ПОСЛЕ ядра, поэтому
+        // видит и состояние счётчиков колбэков (`INbtSearchState.Ended` — ставится `EndCallback`), и
+        // итог шага (`NbtSearchResult.Ended`), и `IsTerminated` (через `SearchResultToken`).
+        private void CaptureSearchEndState ()
+        {
+            if (_searchState == null) {
+                _searchEnded = false;
+                return;
+            }
+
+            INbtSearchState counters = _searchState as INbtSearchState;
+
+            bool ended = (counters != null && counters.Ended)
+                         || (_searchResult != null && _searchResult.Ended)
+                         || (_searchResult != null && NbtSearchLogic.SearchResultToken (_searchResult) == "end");
+
+            _searchEnded = ended;
+        }
+
+        // Подписи-состояния панели: режим (`mode: name|value|rule`) и флаг удаления совпавших
+        // (`Del match: off|on`). Обе меняются только тапом по соответствующей кнопке, поэтому их
+        // пересчёт привязан к обновлению активности, а не к поиску.
+        private void UpdateSearchLabels ()
+        {
+            if (_modeAction != null)
+                _modeAction.Text = GetString (ModeLabelRes (CurrentSearchMode ()));
+
+            if (_delMatchAction != null) {
+                _delMatchAction.Text = GetString (_deleteMatching
+                    ? Resource.String.act_del_match_on
+                    : Resource.String.act_del_match_off);
+            }
+        }
+
+        private bool SearchPanelVisible ()
+        {
+            return _searchPanel != null && _searchPanel.Visibility == ViewStates.Visible;
+        }
+
+        // Скрытие панели поиска (уход в браузер, смена каталога, закрытие документа). Состояние
+        // ОБХОДА здесь НЕ сбрасывается — за это отвечает `ResetSearchRuntime` в `OpenDocument`/
+        // `ClearDocument`; здесь только видимость и активность кнопок, чтобы над чужим каталогом не
+        // осталась панель с рабочими кнопками.
+        private void HideSearchPanel ()
+        {
+            if (_searchPanel == null)
+                return;
+
+            _searchPanel.Visibility = ViewStates.Gone;
+            ApplySearchActionState ();
         }
 
         // Узел ДОКУМЕНТА — именно тот, что открыт `OpenDocument` (`result.Node`): `Save()` у него
@@ -1481,6 +1769,9 @@ namespace NBTExplorer.Android
             _searchCursor = 0;
             _searchSummary = null;
             _pendingSelection = null;
+
+            // фаза S9b-2: флаг «обход исчерпан» живёт ровно столько, сколько состояние обхода.
+            _searchEnded = false;
         }
 
         // Ленивый корень замен (десктопный узел «Replacement Tags», `FindReplace.cs:47`).
@@ -2084,6 +2375,304 @@ namespace NBTExplorer.Android
             }
         }
 
+        // ============================================================
+        //  ФАЗА S9b-2: интерактивная панель поиска
+        // ============================================================
+        //
+        // Панель — ТОЛЬКО обёртка над готовыми ядрами S9b: `SearchCore` / `FindNextCore` /
+        // `ReplaceCore` / `ReplaceAllCore` / `DeleteMatchingCore` вызываются те же самые, что и из
+        // скриптового входа `nbte-act`, поэтому печать `NBTE-*` и семантика у тапов идентичны
+        // скрипту (форматы и регэкспы не менялись вовсе).
+        //
+        // Дисциплина потоков (те же правила, что у кнопок S8, report.md §6):
+        //   * с UI-потока читаются только ссылки и строки полей activity (`_searchState == null`,
+        //     `_searchModeToken`, `_deleteMatching`, `_canSearchDocument`) и текст `EditText`;
+        //   * узел/путь курсора, `INbtSearchState.Discovered`, `Nodes.Count` корня замен и любые
+        //     `Can*`-свойства модели — только внутри рабочего потока (`RunModelAction` → `Task.Run`);
+        //   * `ScriptScope` снимается на UI-потоке ДО входа в рабочий поток (`CaptureScope`) и
+        //     передаётся в ядро строками/ссылками;
+        //   * переключатель режима не обращается к модели вообще, но защищён проверкой `_busy`,
+        //     потому что `ResetSearchRuntime` обнуляет ссылки состояния обхода, которое в этот момент
+        //     принадлежит рабочему потоку.
+        //
+        // Редактор правил и редактор замен (S9b-2b) здесь НЕ сделаны: панель обязана корректно
+        // отрабатывать и при `_searchRules == null` — в режиме `rule` ядро само печатает
+        // `NBTE-SEARCH … result=error error=no_search_rules_configured`, а кнопка `Replace` даёт
+        // `NBTE-REPLACE … result=error error=no_search_rules_configured`. Точки расширения —
+        // `ReplacementRootCore`/`ReplAddCore`/`ReplDeleteCore`/`ReplClearCore` и мутации правил
+        // (`NbtSearchLogic.AddGroup`/`AddTagRule`/`DeleteRule`/`Edit*`) уже готовы: для них нужен
+        // только UI-слой поверх `RunSearchAction (what, scope, core)`.
+
+        // Текущий режим панели = `_searchModeToken`: ТОТ ЖЕ токен, который ядро использует для поля
+        // `mode=` в отказе `findnext` (§6: «токен `mode=` в отказе наследуется от последнего
+        // поиска»), поэтому переключение режима не вводит нового состояния и не ломает формат.
+        // `null` (поиск ещё не запускался) — режим `name`, как в десктопном `Find`.
+        private string CurrentSearchMode ()
+        {
+            string mode = NormalizeMode (_searchModeToken);
+
+            return mode ?? NbtSearchLogic.ModeName;
+        }
+
+        private static string NextSearchMode (string mode)
+        {
+            if (mode == NbtSearchLogic.ModeValue)
+                return NbtSearchLogic.ModeRule;
+
+            if (mode == NbtSearchLogic.ModeRule)
+                return NbtSearchLogic.ModeName;
+
+            return NbtSearchLogic.ModeValue;
+        }
+
+        private static int ModeLabelRes (string mode)
+        {
+            if (mode == NbtSearchLogic.ModeValue)
+                return Resource.String.act_mode_value;
+
+            if (mode == NbtSearchLogic.ModeRule)
+                return Resource.String.act_mode_rule;
+
+            return Resource.String.act_mode_name;
+        }
+
+        // Открытие панели тапом по `Search`. Никаких обходов не запускается, состояние не меняется.
+        private void DoOpenSearch ()
+        {
+            if (_searchPanel == null)
+                return;
+
+            _searchPanel.Visibility = ViewStates.Visible;
+            _statusNote = "search panel: open";
+
+            RefreshSearchChrome ();
+        }
+
+        // Закрытие панели: `Gone` и ничего не сбрасывать — курсор и число совпадений остаются, и
+        // повторное открытие панели даёт `Next` ровно с тем же курсором.
+        private void DoCloseSearch ()
+        {
+            if (_searchPanel == null)
+                return;
+
+            _searchPanel.Visibility = ViewStates.Gone;
+
+            ApplySearchActionState ();
+            SetSummary (BuildSummaryText ());
+        }
+
+        // Тап по `Mode`: name → value → rule → name. Меняется только токен режима, активный обход
+        // аннулируется (в другом режиме — ДРУГОЙ обход: другой state и другой курсор). Печать здесь
+        // не нужна: операция не модельная, а режим виден и в подписи кнопки, и в строке статуса.
+        private void CycleSearchMode ()
+        {
+            if (_busy) {
+                _statusNote = "ignored (busy): mode";
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            _searchModeToken = NextSearchMode (CurrentSearchMode ());
+            ResetSearchRuntime ();
+
+            RefreshSearchChrome ();
+        }
+
+        // `Find` = ОДИН шаг обхода (`SearchCore(…, runAll:false)` — ровно `search:` из `nbte-act`).
+        // Текст запроса читается на UI-потоке и ПЕРЕДАЁТСЯ в ядро строкой: `EditText` в рабочем
+        // потоке трогать нельзя.
+        private void DoFind ()
+        {
+            ScriptScope scope = CaptureScope ();
+            string mode = CurrentSearchMode ();
+            string query = (_searchQuery != null) ? (_searchQuery.Text ?? "") : "";
+
+            RunSearchAction ("search", scope, delegate (ScriptScope s) {
+                return SearchCore (s, mode, query, false);
+            });
+        }
+
+        // `Next` = продолжение ТЕКУЩЕГО обхода (`FindNextCore`). После `result=end` ядро обнуляет
+        // `_searchState`, поэтому кнопка к этому моменту уже неактивна; прямое нажатие всё равно
+        // даёт корректный отказ `error=no_active_search`.
+        private void DoFindNext ()
+        {
+            ScriptScope scope = CaptureScope ();
+
+            RunSearchAction ("findnext", scope, delegate (ScriptScope s) { return FindNextCore (s); });
+        }
+
+        // `Replace all` = непрерывная замена от КОРНЯ ПОИСКА. ПУСТОЙ путь (`null`) ядро трактует как
+        // тег-корень открытого документа (`ReplaceAllCore`: `scope.TagsRoot ?? DocumentNode ()`), то
+        // есть вызов идентичен скриптовому `replaceall` без аргумента пути.
+        private void DoReplaceAll ()
+        {
+            ScriptScope scope = CaptureScope ();
+
+            RunSearchAction ("replaceall", scope, delegate (ScriptScope s) { return ReplaceAllCore (s, null); });
+        }
+
+        // `Del match` — переключатель флага «совпавшие теги удалять перед вставкой замен». Новое
+        // значение считается на UI-потоке (это только bool-поле), ядро получает явный токен `on|off`
+        // и печатает `NBTE-REPLSET … op=delmatch count=0|1`.
+        private void DoDelMatch ()
+        {
+            ScriptScope scope = CaptureScope ();
+            string flag = _deleteMatching ? "off" : "on";
+
+            RunSearchAction ("delmatch", scope, delegate (ScriptScope s) { return DeleteMatchingCore (s, flag); });
+        }
+
+        // `Replace` — замена НАД ТЕКУЩИМ КУРСОРОМ поиска (или над компаундом, выбранным долгим
+        // тапом: выбор пользователя важнее курсора, как в десктопном `FindReplace.ReplaceCurrent`).
+        private void DoReplace ()
+        {
+            ScriptScope scope = CaptureScope ();
+
+            RunSearchAction ("replace", scope, delegate (ScriptScope s) { return ReplaceCursorCore (s); });
+        }
+
+        // Прогон операции панели поверх машинерии кнопок S8 (`BeginBusy` → `Task.Run` →
+        // `RunOnUiThread`: пересборка списка, курсор, активность кнопок, статус). Дополнительно —
+        // Toast с заметкой ядра при отказе: отказные ветки панели ничего не меняют в дереве, и без
+        // заметки отказ был бы незаметен (первая строка статуса всё равно показывает `Note`).
+        private void RunSearchAction (string what, ScriptScope scope, Func<ScriptScope, ActionOutcome> core)
+        {
+            DataNode doc = DocumentNode ();
+
+            RunModelAction (what, doc, delegate (DataNode target) {
+                ActionOutcome outcome = core (scope);
+
+                // рабочий поток: здесь же снимается признак «обход исчерпан» — на UI `ApplySearchActionState`
+                // читает уже bool, а не состояние обхода.
+                CaptureSearchEndState ();
+
+                if (outcome != null && outcome.Failed && !string.IsNullOrEmpty (outcome.Note))
+                    ToastNote (outcome.Note);
+
+                return outcome;
+            });
+        }
+
+        // Уточнение пути курсора живым узлом — в рабочем потоке.
+        //
+        // `_searchState.Discovered` хранит ПУТИ, снятые в момент discovery-колбэка
+        // (`INbtSearchState.Discovered` — `List<string>`, живых узлов в состоянии нет), поэтому путь
+        // резолвится от корня документа через `NbtEditScript.FindByPath` (он обязан раскрыть каждый
+        // проходимый узел): живой узел даёт актуальный `NodePath` после переименований, а если резолв
+        // не удался — остаётся исходный путь, и уже `ReplaceCore` честно напечатает
+        // `node not found: <путь>`. Побочный смысл резолва тот же, что у `replace:` в `nbte-act`:
+        // цепочка родителей раскрывается, и замена увидит детей цели.
+        private string SearchCursorPathCore (ScriptScope scope, string path)
+        {
+            if (string.IsNullOrEmpty (path) || path == "/*")
+                return path;
+
+            DataNode root = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+
+            string findError;
+            DataNode live = NbtEditScript.FindByPath (root, path, out findError);
+
+            return (live != null) ? NbtSearchLogic.SafeNodePath (live) : path;
+        }
+
+        // Замена текущего курсора. Порядок проверок — «причина, а не следствие» (§6 про диагноз):
+        //   1) активного обхода нет -> одна NBTE-REPLACE с `error=no active search` (тот же текст
+        //      отказа, что у `findnext`), НИКАКОЙ работы с деревом;
+        //   2) обход есть, но курсор ещё не установлен (`_searchCursor = 0`, например поиск прошёл
+        //      без совпадений) -> тот же отказ `no active search`: менять нечего;
+        //   3) выбран долгим тапом compound -> замена над НИМ (выбор пользователя важнее курсора);
+        //   4) иначе — путь курсора, уточнённый живым узлом, в `ReplaceCore`; все отказы по пути
+        //      (`node not found: …`, `replacement target is not a compound tag`,
+        //      `no search rules configured`) печатает ядро своей же NBTE-REPLACE.
+        private ActionOutcome ReplaceCursorCore (ScriptScope scope)
+        {
+            if (_searchState == null)
+                return ReplaceFailure (ErrorNoSearch, "replace: " + ErrorNoSearch + " — сначала Find");
+
+            INbtSearchState counters = _searchState as INbtSearchState;
+            int index = _searchCursor - 1;
+
+            if (counters == null || index < 0 || index >= counters.Discovered.Count)
+                return ReplaceFailure (ErrorNoSearch, "replace: " + ErrorNoSearch + " — курсор ещё не выбран");
+
+            DataNode selection = (scope != null) ? scope.Selection : null;
+
+            if (selection is TagCompoundDataNode)
+                return ReplaceCore (scope, NbtSearchLogic.SafeNodePath (selection));
+
+            return ReplaceCore (scope, SearchCursorPathCore (scope, counters.Discovered [index]));
+        }
+
+        private static ActionOutcome ReplaceFailure (string probeError, string note)
+        {
+            NbtProbeLog.Replaced ("-", 0, 0, 0, 0, "error", probeError);
+
+            ActionOutcome outcome = new ActionOutcome ();
+            outcome.Failed = true;
+            outcome.Rebuild = false;
+            outcome.Note = note;
+
+            return outcome;
+        }
+
+        // Полный пересчёт панели: подписи-состояния + активность кнопок + статусная строка.
+        private void RefreshSearchChrome ()
+        {
+            UpdateSearchLabels ();
+            ApplySearchActionState ();
+            SetSummary (BuildSummaryText ());
+        }
+
+        // Отказ операции панели поиска показывается и как Toast (UI-поток): рабочий поток только
+        // ставит сообщение в очередь через `RunOnUiThread`, модель при этом не читается.
+        private void ToastNote (string note)
+        {
+            if (string.IsNullOrEmpty (note))
+                return;
+
+            try {
+                RunOnUiThread (delegate {
+                    try {
+                        if (IsFinishing || IsDestroyed)
+                            return;
+
+                        Toast toast = Toast.MakeText (this, note, ToastLength.Short);
+                        if (toast != null)
+                            toast.Show ();
+                    } catch (Exception) {
+                        // Toast — украшение статуса, он не имеет права уронить операцию
+                    }
+                });
+            } catch (Exception) {
+            }
+        }
+
+        // ---- фаза S9b-2: строка состояния панели в сводке ----
+
+        // `search mode: name, del match: off, replacements: 0` — ТРИ значения, которые меняются
+        // тапами по панели и без реального поиска (`_searchSummary` появляется только после
+        // запуска обхода), поэтому смоук сверяет переключение режима и `Del match` именно по ней.
+        private string SearchChromeText ()
+        {
+            return "search mode: " + CurrentSearchMode ()
+                   + ", del match: " + (_deleteMatching ? "on" : "off")
+                   + ", replacements: " + ReplacementCountForStatus ().ToString (System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private int ReplacementCountForStatus ()
+        {
+            if (!_busy) {
+                try {
+                    _replacementCountCache = NbtSearchLogic.CountReplacementTags (_replacementRoot);
+                } catch (Exception) {
+                    // остаётся последнее валидное значение: статус не должен врать исключением
+                }
+            }
+
+            return _replacementCountCache;
+        }
+
         // ---- мелкая служба операций ----
 
         private NbtClipboardData ReadClipboardSafely ()
@@ -2350,6 +2939,14 @@ namespace NBTExplorer.Android
         {
             string status = StatusLine ();
             string head = string.IsNullOrEmpty (_openSummary) ? status : _openSummary + "\n" + status;
+
+            // фаза S9b-2: отдельная строка СОСТОЯНИЯ ПАНЕЛИ ПОИСКА — текущий режим, флаг «удалять
+            // совпавшие» и число тегов замен. Она нужна рядом с `_searchSummary`, потому что эти три
+            // значения меняются тапами по панели и БЕЗ реального запуска обхода (прогресс поиска
+            // появляется только после `Find`), а смоук сверяет переключение режима и `Del match` по
+            // `uiautomator dump`. Строка печатается, пока открыт документ либо панель видна.
+            if (_treeRoot != null || SearchPanelVisible ())
+                head = head + "\n" + SearchChromeText ();
 
             // фаза S9b: ОТДЕЛЬНАЯ строка прогресса поиска (`search <mode> '<query>': <N> matches,
             // cursor <path>`). В `_statusNote` её держать нельзя: заметка перезаписывается следующим

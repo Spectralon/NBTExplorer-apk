@@ -20,4 +20,31 @@
   <string name="act_delete">Delete</string>
   <string name="act_save">Save</string>
   <string name="act_done">Done</string>
+
+  <!--
+    Подписи панели поиска фазы S9b-2 (ряды над списком; кнопка `Search` — отдельным рядом).
+    Правила те же, что у панели S8: текст обязан быть в `android:text`, потому что смоук ищет
+    кнопку в `uiautomator dump` по атрибуту `text=` (report.md §6), и должен быть КОРОТКИМ — второй
+    ряд панели содержит пять кнопок с weight=1, то есть ≈74 dp на кнопку на узком экране (обрезка по
+    ширине не меняет `text=` в дампе, но подпись ради ширины менять нельзя: тексты и координаты
+    кнопок — контракт смока).
+    `act_mode_name`/`act_mode_value`/`act_mode_rule` — три подписи ОДНОЙ кнопки `Mode`: подпись
+    показывает текущий режим (name|value|rule), тап переключает цикл name → value → rule → name.
+    `act_del_match_off`/`act_del_match_on` — то же для переключателя флага «удалять совпавшие»
+    (`NBTE-REPLSET op=delmatch count=0|1`). `hint_search` — подсказка поля ввода: в дампе она
+    видна отдельным атрибутом `hint="…"`, поэтому поле поиска находится смоуком даже когда в нём
+    уже есть текст.
+  -->
+  <string name="act_search">Search</string>
+  <string name="act_find">Find</string>
+  <string name="act_next">Next</string>
+  <string name="act_mode_name">mode: name</string>
+  <string name="act_mode_value">mode: value</string>
+  <string name="act_mode_rule">mode: rule</string>
+  <string name="act_replace">Replace</string>
+  <string name="act_replace_all">Replace all</string>
+  <string name="act_del_match_off">Del match: off</string>
+  <string name="act_del_match_on">Del match: on</string>
+  <string name="act_close">Close</string>
+  <string name="hint_search">Name or value</string>
 </resources>
