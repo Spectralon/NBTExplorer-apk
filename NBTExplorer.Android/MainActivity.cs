@@ -23,6 +23,13 @@ using AndroidUri = Android.Net.Uri;
 // коротким именем на уровне файла (тот же приём, что `OsEnvironment`/`AndroidUri` выше, report.md §6).
 using InputTypes = Android.Text.InputTypes;
 
+// Алиасы ОБЯЗАТЕЛЬНЫ по той же причине, что выше: имена из `Android.Graphics` и вложенный тип
+// `Android.Text.TextUtils.TruncateAt` внутри namespace `NBTExplorer.Android` разрешились бы во
+// вложенное пространство имён (CS0234). Нужны они только редакторам S9b-2b: подсветка выбранной
+// строки в `ListView` диалога и обрезка длинной строки правила (report.md §6).
+using Color = Android.Graphics.Color;
+using TruncateAt = Android.Text.TextUtils.TruncateAt;
+
 namespace NBTExplorer.Android
 {
     // Главный экран: два режима в одном `ListView` — браузер файлов и дерево тегов открытого документа.
@@ -53,15 +60,30 @@ namespace NBTExplorer.Android
     //
     // ФАЗА S9b-2 (интерактивная панель поиска; кнопки вызывают ТЕ ЖЕ ядра, что и `nbte-act`):
     //   * отдельный ряд с кнопкой `Search` (активна, когда у открытого документа есть корень поиска —
-    //     `NbtSearchLogic.IsSearchable`, посчитанный рабочим потоком) и скрытая панель из двух рядов:
+    //     `NbtSearchLogic.IsSearchable`, посчитанный рабочим потоком) и скрытая панель из трёх рядов:
     //     `EditText` + `Find` + `Next`, затем `mode: name|value|rule` + `Replace` + `Replace all` +
-    //     `Del match: off|on` + `Close`;
+    //     `Del match: off|on` + `Close`, затем `Rules` + `Repl`;
     //   * `Next`/`Replace` активны только при живом обходе (`_searchState != null`), то есть после
     //     `result=end` ядро гасит их само; `Find`/`Replace all` — при открытом документе;
     //   * в сводке две строки поиска: прогресс `search <mode> '<query>': N matches, cursor <path>`
-    //     (С9b-1) и состояние панели `search mode: …, del match: …, replacements: N` (S9b-2);
-    //   * редактор правил и редактор замен — С9b-2b: панель корректно работает и без правил, отказ
-    //     виден как `NBTE-SEARCH … error=no_search_rules_configured` + заметка/Toast ядра.
+    //     (С9b-1) и состояние панели `rules: …, search mode: …, del match: …, replacements: N`
+    //     (S9b-2; сегмент `rules:` добавлен фазой S9b-2b);
+    //   * панель корректно работает и без правил, отказ виден как
+    //     `NBTE-SEARCH … error=no_search_rules_configured` + заметка/Toast ядра.
+    //
+    // ФАЗА S9b-2b (редактор правил и редактор набора замен — третий ряд панели, `Rules`/`Repl`):
+    //   * редактор правил держит ЧЕРНОВИК (отдельное дерево `NBTExplorer.Model.Search.*`, в модель
+    //     документа оно не попадает НИКОГДА), а в действующий набор правил черновик уходит ОДНИМ
+    //     коммитом через `RulesetCore`: ровно одна `NBTE-RULES … result=ok`, как у `ruleset:` из
+    //     `nbte-act`; отмена (Cancel / аппаратная «назад») — черновик discarded, логов НОЛЬ;
+    //   * редактор набора замен работает НЕМЕДЛЕННЫМИ операциями через `ReplAddCore`/
+    //     `ReplDeleteCore`/`ReplClearCore` — по одной `NBTE-REPLSET op=add|del|clear` на тап, список
+    //     переснимается в том же рабочем потоке;
+    //   * все диалоги редакторов НЕБЛОКИРУЮЩИЕ (`AlertDialog.Builder` + продолжение в колбэке):
+    //     блокирующие формы `AndroidFormHost` (`PromptText`/`PickTagType`/`Confirm`) показываются
+    //     через `RunOnUiThread` и ждут на `ManualResetEventSlim`, то есть рассчитаны на рабочий поток;
+    //     вызов их с UI-потока взаимно блокирует Looper (report.md §6, «синхронные делегаты модели
+    //     нельзя вызывать с UI-потока»).
     //
     // Имя Java-класса задано ЯВНО (`Name = "ru.specter.nbtexplorerapk.MainActivity"`), чтобы activity
     // запускалась из `am start -n ru.specter.nbtexplorerapk/ru.specter.nbtexplorerapk.MainActivity`.
@@ -132,6 +154,11 @@ namespace NBTExplorer.Android
         private Button _delMatchAction;
         private Button _closeSearchAction;
 
+        // Ряд редакторов S9b-2b (`Rules`/`Repl`) живёт ВНУТРИ `_searchPanel`, поэтому отдельных
+        // переключателей видимости у него нет: `HideSearchPanel` скрывает всю панель целиком.
+        private Button _editRulesAction;
+        private Button _editReplAction;
+
         // Признак «у открытого документа есть корень поиска» (`NbtSearchLogic.IsSearchable`).
         // Считается ТОЛЬКО рабочим потоком в `CaptureActionState` (`CanSearchNode` — свойство модели),
         // на UI попадает уже bool; сам обработчик клика модель не читает.
@@ -199,6 +226,14 @@ namespace NBTExplorer.Android
         private string _searchModeToken;
         private string _searchSummary;
         private DataNode _pendingSelection;
+
+        // Фаза S9b-2b: КАНОНИЧЕСКИЙ текст текущего набора правил для сегмента статусной строки
+        // `rules: …`. `NbtSearchLogic.FormatRules` читает дерево правил, а `_searchRules` принадлежит
+        // рабочему потоку, поэтому поле обновляется ТОЛЬКО из рабочего потока — в конце удачного
+        // `RulesetCore` и при снятии `ActionState` (`CaptureActionState` через `RunModelAction`/
+        // `RefreshActionState`). На UI из него читается уже готовая строка; пустое значение = «правил
+        // нет» (`none`), потому что «пустое правило» — это другой случай: `all()` (легаси-истинна).
+        private string _rulesSummaryCache;
 
         // Тексты отказов домена поиска/замены (печатателем санитизируются: пробел → `_`).
         private const string ErrorNoRules = "no search rules configured";
@@ -376,10 +411,11 @@ namespace NBTExplorer.Android
 
             root.AddView (searchRow);
 
-            // ПАНЕЛЬ ПОИСКА (фаза S9b-2): два ряда.
+            // ПАНЕЛЬ ПОИСКА (фаза S9b-2, третий ряд — фаза S9b-2b): три ряда.
             //   ряд 1 — поле запроса + `Find` + `Next`;
             //   ряд 2 — `Mode` (в подписи текущий режим) + `Replace` + `Replace all` + `Del match` +
-            //           `Close`.
+            //           `Close`;
+            //   ряд 3 — `Rules` (редактор набора правил) + `Repl` (редактор множества замен).
             // Ряд из пяти кнопок с weight=1 — тот же приём, что `actions1`/`actions2` фазы S8: на
             // узком экране строка из пяти подписей иначе не помещается.
             _searchPanel = new LinearLayout (this);
@@ -419,6 +455,21 @@ namespace NBTExplorer.Android
             _closeSearchAction = MakeSearchAction (search2, Resource.String.act_close, delegate { DoCloseSearch (); });
 
             _searchPanel.AddView (search2);
+
+            // РЯД РЕДАКТОРОВ (фаза S9b-2b): `Rules` — интерактивный редактор набора правил, `Repl` —
+            // редактор множества замен. Тот же компактный приём, что у `search1`/`search2`
+            // (`MakeSearchAction`: 11 sp, `SetMinWidth(0)`, отступ 2 dp): подписи `+ tag`/`+ wild`
+            // внутри ряда обрезаются по ширине, но в `uiautomator dump` `text=` остаётся ПОЛНЫМ —
+            // тексты ради ширины не меняются (контракт смока).
+            // Ряд ВНУТРИ `_searchPanel`, поэтому `HideSearchPanel`/`ShowBrowser`/`ClearDocument`
+            // скрывают его без отдельных переключателей видимости.
+            LinearLayout search3 = new LinearLayout (this);
+            search3.Orientation = Orientation.Horizontal;
+
+            _editRulesAction = MakeSearchAction (search3, Resource.String.act_rules, delegate { DoEditRules (); });
+            _editReplAction = MakeSearchAction (search3, Resource.String.act_repl, delegate { DoEditReplacements (); });
+
+            _searchPanel.AddView (search3);
 
             root.AddView (_searchPanel);
 
@@ -948,6 +999,11 @@ namespace NBTExplorer.Android
             // фаза S9b-2: есть ли у открытого документа КОРЕНЬ ПОИСКА (`CanSearchNode` выбранного
             // узла / тег-корня / узла документа) — по этому флагу активна кнопка `Search`.
             public bool CanSearch;
+
+            // фаза S9b-2b: КАНОН набора правил для сегмента статусной строки `rules: …`. Считается
+            // тем же рабочим потоком, что и остальные поля, — `FormatRules` читает дерево правил, а
+            // `_searchRules` принадлежит рабочему потоку (на UI попадает уже строка).
+            public string RulesSummary;
         }
 
         private bool BeginBusy (string what)
@@ -1010,7 +1066,13 @@ namespace NBTExplorer.Android
                     outcome.Failed = true;
                 }
 
-                ActionState state = CaptureActionState (outcome.DropSelection ? null : selection, doc, scope);
+                ActionState state = CaptureActionState (outcome.DropSelection ? null : selection, doc, scope, _searchRules);
+
+                // фаза S9b-2b: кэш канона правил обновляется ЗДЕСЬ, в рабочем потоке: строку уже
+                // посчитал `CaptureActionState`, а `FormatRules` на UI-потоке вызван быть не может
+                // (дерево правил принадлежит рабочему потоку).
+                _rulesSummaryCache = state.RulesSummary;
+
                 ActionOutcome captured = outcome;
 
                 RunOnUiThread (delegate {
@@ -1059,7 +1121,10 @@ namespace NBTExplorer.Android
             ScriptScope scope = CaptureScope ();
 
             Task.Run (delegate {
-                ActionState state = CaptureActionState (selection, doc, scope);
+                ActionState state = CaptureActionState (selection, doc, scope, _searchRules);
+
+                // фаза S9b-2b: тот же рабочий поток обновляет и кэш канона правил (см. `RunModelAction`)
+                _rulesSummaryCache = state.RulesSummary;
 
                 RunOnUiThread (delegate {
                     EndBusy ();
@@ -1069,7 +1134,10 @@ namespace NBTExplorer.Android
             });
         }
 
-        private static ActionState CaptureActionState (DataNode node, DataNode doc, ScriptScope scope)
+        // Возможности узла + корня документа + канон правил. ВСЁ это считается в рабочем потоке, а
+        // `rules` передаётся параметром (снимок поля `_searchRules`, который делает вызывающий код
+        // внутри `Task.Run`), чтобы метод оставался статическим и явно не читал полей activity.
+        private static ActionState CaptureActionState (DataNode node, DataNode doc, ScriptScope scope, GroupRule rules)
         {
             ActionState state = new ActionState ();
 
@@ -1090,6 +1158,10 @@ namespace NBTExplorer.Android
             // его с UI-потока нельзя. Корень берётся тот же, что у ядер (`SearchScopeRoot`):
             // выбранный узел → тег-корень → узел документа.
             state.CanSearch = NbtSearchLogic.IsSearchable (SearchScopeRoot (scope));
+
+            // фаза S9b-2b: канон правил для статусной строки. Считается здесь, потому что это снятие
+            // состояния; `RulesetCore` обновляет кэш сам (сразу после `_searchRules = parsed`).
+            state.RulesSummary = RulesSummaryFor (rules);
 
             return state;
         }
@@ -1151,6 +1223,8 @@ namespace NBTExplorer.Android
             _replaceAllAction.Enabled = enabled;
             _delMatchAction.Enabled = enabled;
             _closeSearchAction.Enabled = enabled;
+            _editRulesAction.Enabled = enabled;
+            _editReplAction.Enabled = enabled;
             _searchAction.Enabled = enabled && _canSearchDocument;
         }
 
@@ -1166,7 +1240,13 @@ namespace NBTExplorer.Android
         //                      исчерпанность снимается отдельным флагом (`CaptureSearchEndState`,
         //                      считается в рабочем потоке);
         //   * `Close`        — пока панель видна (закрытие не отменяет рабочий поток и не сбрасывает
-        //                      состояние).
+        //                      состояние);
+        //   * `Rules` / `Repl` (фаза S9b-2b) — пока панель ОТКРЫТА, есть документ с поисковой
+        //                      возможностью и поток свободен. `SearchPanelVisible()` здесь строже, чем
+        //                      `docReady` у соседних кнопок: редакторы открывают модальные диалоги, и
+        //                      активная под скрытой панелью кнопка `Rules` означала бы «действие
+        //                      недоступно, но доступно», что ломает и смысл ряда, и смоук-проверку
+        //                      `enabled` для спрятанного ряда.
         // На устройстве проверяется дампом: у выключенной кнопки `enabled="false"` при сохранённом
         // `text=` (скрывать их нельзя — то же правило, что у девяти кнопок S8).
         private void ApplySearchActionState ()
@@ -1186,6 +1266,8 @@ namespace NBTExplorer.Android
             _findNextAction.Enabled = live;
             _replaceAction.Enabled = live;
             _closeSearchAction.Enabled = SearchPanelVisible ();
+            _editRulesAction.Enabled = idle && SearchPanelVisible () && _canSearchDocument;
+            _editReplAction.Enabled = idle && SearchPanelVisible () && _canSearchDocument;
         }
 
         // Рабочий поток: «исчерпан ли обход» после операции панели. Проверяется ПОСЛЕ ядра, поэтому
@@ -1825,9 +1907,16 @@ namespace NBTExplorer.Android
             _searchRules = parsed;
             ResetSearchRuntime ();
 
-            NbtProbeLog.Rules (ScopeProbePath (scope), NbtSearchLogic.FormatRules (parsed),
+            // КАНОН считается ОДИН раз: его печатает `NBTE-RULES`, им же заполняется сегмент `rules:`
+            // статусной строки (`_rulesSummaryCache` — только из рабочего потока, ТЗ фазы S9b-2b), и
+            // он же предзаполняет поле `expr` редактора правил.
+            string canon = NbtSearchLogic.FormatRules (parsed);
+
+            NbtProbeLog.Rules (ScopeProbePath (scope), canon,
                                NbtSearchLogic.CountLeaves (parsed), NbtSearchLogic.CountGroups (parsed),
                                NbtSearchLogic.MaxDepth (parsed), "ok", null);
+
+            _rulesSummaryCache = RulesSummaryFor (_searchRules);
 
             outcome.Rebuild = false;
             outcome.Note = "ruleset: leaf " + NbtSearchLogic.CountLeaves (parsed)
@@ -2395,13 +2484,10 @@ namespace NBTExplorer.Android
         //     потому что `ResetSearchRuntime` обнуляет ссылки состояния обхода, которое в этот момент
         //     принадлежит рабочему потоку.
         //
-        // Редактор правил и редактор замен (S9b-2b) здесь НЕ сделаны: панель обязана корректно
-        // отрабатывать и при `_searchRules == null` — в режиме `rule` ядро само печатает
-        // `NBTE-SEARCH … result=error error=no_search_rules_configured`, а кнопка `Replace` даёт
-        // `NBTE-REPLACE … result=error error=no_search_rules_configured`. Точки расширения —
-        // `ReplacementRootCore`/`ReplAddCore`/`ReplDeleteCore`/`ReplClearCore` и мутации правил
-        // (`NbtSearchLogic.AddGroup`/`AddTagRule`/`DeleteRule`/`Edit*`) уже готовы: для них нужен
-        // только UI-слой поверх `RunSearchAction (what, scope, core)`.
+        // Редактор правил и редактор замен (S9b-2b, ниже по файлу) — надстройка над ТЕМИ ЖЕ ядрами:
+        // набор правил коммитится одним `RulesetCore`, замены — `ReplAddCore`/`ReplDeleteCore`/
+        // `ReplClearCore`. Новых форматов логов нет; отказные ветки панели по-прежнему видны как
+        // `NBTE-SEARCH … error=no_search_rules_configured` / `NBTE-REPLACE … error=…` + Toast ядра.
 
         // Текущий режим панели = `_searchModeToken`: ТОТ ЖЕ токен, который ядро использует для поля
         // `mode=` в отказе `findnext` (§6: «токен `mode=` в отказе наследуется от последнего
@@ -2648,16 +2734,1024 @@ namespace NBTExplorer.Android
             }
         }
 
+        // ============================================================
+        //  ФАЗА S9b-2b: интерактивный редактор правил и редактор набора замен
+        // ============================================================
+        //
+        // Кнопки `Rules`/`Repl` (ряд `search3` внутри `_searchPanel`) открывают по диалогу. Ни один
+        // редактор НЕ печатает собственных логов: печать — обязанность существующих ядер S9b
+        // (`RulesetCore`, `ReplAddCore`, `ReplDeleteCore`, `ReplClearCore`). Поэтому черновик правил
+        // уходит в набор правил ОДНИМ коммитом по OK — ровно одна `NBTE-RULES … result=ok`, как у
+        // `ruleset:` из `nbte-act`; операции набора замен НЕМЕДЛЕННЫЕ — по одной
+        // `NBTE-REPLSET op=add|del|clear` на тап. Отмена (Cancel, аппаратная «назад», тап вне окна)
+        // не даёт ни одной строки.
+        //
+        // Дисциплина потоков — та же, что у панели S9b-2 (report.md §6):
+        //   * КАНОН правил (`RulesCanonicalCore`) и строки набора замен (`ReplacementLinesCore`)
+        //     снимаются в рабочем потоке: `_searchRules` и `_replacementRoot` принадлежат рабочему
+        //     потоку, на UI возвращаются только готовые строки;
+        //   * черновик правил — ОТДЕЛЬНОЕ дерево `NBTExplorer.Model.Search.*`, построенное разбором
+        //     канона (`TryParseRules`). Это НЕ модель документа, поэтому `AddGroup`/`AddTagRule`/
+        //     `AddWildcardRule`/`Edit*`/`DeleteRule` вызываются с UI-потока без нарушения
+        //     тред-контракта: к `DataNode` они отношения не имеют, а в действующий набор правил
+        //     черновик попадает только через `RulesetCore (FormatRules (draft))`;
+        //   * диалоги НЕБЛОКИРУЮЩИЕ: продолжение каскада («выбор вида тега → форма значения») живёт в
+        //     колбэках `SetItems`/`SetPositiveButton`. Блокирующие формы `AndroidFormHost`
+        //     (`PromptText`/`PickTagType`/`Confirm`) показываются через `RunOnUiThread` и ждут на
+        //     `ManualResetEventSlim`, то есть рассчитаны на вызов ИЗ РАБОЧЕГО ПОТОКА; вызов их с
+        //     UI-потока означал бы взаимную блокировку Looper'а (report.md §6, «синхронные делегаты
+        //     модели нельзя вызывать с UI-потока»);
+        //   * окна выбора вида тега (`SetItems`) получают подпись В ЗАГОЛОВОК литералом, а НЕ в
+        //     `SetMessage`: во фреймворковом `AlertDialog` заданный `mMessage` вытесняет список пунктов
+        //     (на устройстве в дампе оставались заголовок, текст и кнопки) — тот же приём, что у
+        //     работающего `AndroidFormHost.PickTagType` (`AndroidFormHost.cs:481`). Ресурсные
+        //     `ttl_rules`/`ttl_repl` остаются на основных диалогах редакторов.
+
+        // Надписи кнопок самих диалогов. Это НЕ новые подписи приложения: те же `OK`/`Cancel`
+        // показывает `AndroidFormHost` (`ButtonOk`/`ButtonCancel`) в диалогах S8, и смоук ищет их по
+        // стандартному `text=`. В `strings.xml` добавлены только подписи и заголовки редакторов —
+        // контракт смока покрывает их (ТЗ фазы S9b-2b, п.E).
+        private const string ButtonOk = "OK";
+        private const string ButtonCancel = "Cancel";
+        private const string ButtonYes = "Yes";
+        private const string ButtonNo = "No";
+
+        // ---- редактор набора правил ----
+
+        // `Rules`: сначала рабочий поток отдаёт КАНОН действующих правил, затем на UI открывается
+        // диалог-черновик. Лога этот снимок не даёт: он ничего не меняет в наборе правил.
+        private void DoEditRules ()
+        {
+            if (!BeginBusy ("rules"))
+                return;
+
+            Task.Run (delegate {
+                string canonical = RulesCanonicalCore ();
+
+                RunOnUiThread (delegate {
+                    EndBusy ();
+
+                    // Кнопки возвращаются тем же путём, что после операций панели: активность
+                    // считается по готовым полям, обращений к модели нет.
+                    RefreshSearchChrome ();
+
+                    ShowRulesEditor (canonical);
+                });
+            });
+        }
+
+        // Рабочий поток: канонический текст набора правил. `_searchRules == null` -> `all()`: пустая
+        // группа легаси-ИСТИННА (`IntersectRule.Matches`, см. грамматику в шапке `NbtSearchLogic`),
+        // поэтому «нет правил» и «пустое правило» — разные наборы, и редактор обязан открывать именно
+        // пустое выражение, а не отказ.
+        private string RulesCanonicalCore ()
+        {
+            GroupRule rules = _searchRules;
+
+            if (rules == null)
+                return "all()";
+
+            try {
+                string canon = NbtSearchLogic.FormatRules (rules);
+                return string.IsNullOrEmpty (canon) ? "all()" : canon;
+            } catch (Exception e) {
+                // дерево построено самим слоем, падать оно не должно; если всё же упало — черновик
+                // открывается пустым выражением, а причина уходит в NBTE-FAIL (формат S7, не новый)
+                NbtProbeLog.Failure ("rules-editor", "canonical: " + e.GetType ().Name + ": " + e.Message);
+                return "all()";
+            }
+        }
+
+        // Канон набора правил для сегмента `rules:` статусной строки (`null` = «правил нет»).
+        private static string RulesSummaryFor (GroupRule rules)
+        {
+            if (rules == null)
+                return "none";
+
+            try {
+                string canon = NbtSearchLogic.FormatRules (rules);
+                return string.IsNullOrEmpty (canon) ? "none" : canon;
+            } catch (Exception) {
+                // статусная строка не имеет права уронить приложение исключением
+                return "none";
+            }
+        }
+
+        // Диалог-черновик правил. Строки — `FlattenRules` (pre-order, индекс строки = индекс API
+        // мутаций); мутации — только API слоя; коммит — один `RulesetCore` по OK.
+        private void ShowRulesEditor (string canonical)
+        {
+            RootRule draft;
+            string parseError;
+
+            // Черновик строится из КАНОНА, а не из объектов `_searchRules`: междупоточный канал здесь
+            // — только строка (см. шапку раздела), а round-trip `FormatRules` → `TryParseRules`
+            // устойчив (проверен зондом s9probe), так что канон и есть легальный способ скопировать
+            // набор правил в черновик.
+            if (!NbtSearchLogic.TryParseRules (canonical, out draft, out parseError)) {
+                ToastNote ("rules: " + (parseError ?? NbtSearchLogic.ErrorEmptyExpression));
+                return;
+            }
+
+            RulesEditorState st = new RulesEditorState ();
+            st.Draft = draft;
+            st.Adapter = new EditorRowAdapter (this);
+
+            // Строки снимаются ДО сборки панели: высота списка считается по их числу (см.
+            // `EditorListHeight`), а выделение корня (`focus = st.Draft`) нужно сразу, чтобы кнопки
+            // `+ all`/`+ any`/`+ tag` с первого тапа вставляли в корень, а не «в никуда».
+            RefreshRuleRows (st, st.Draft);
+
+            LinearLayout panel = new LinearLayout (this);
+            panel.Orientation = Orientation.Vertical;
+            panel.SetPadding (Dp (8), Dp (4), Dp (8), Dp (4));
+
+            st.List = new ListView (this);
+            st.List.Adapter = st.Adapter;
+            st.List.ItemClick += delegate (object sender, AdapterView.ItemClickEventArgs e) {
+                st.Selected = e.Position;
+                st.Adapter.SetSelected (e.Position);
+            };
+
+            // Высота списка задаётся ЯВНО: `ListView` внутри wrap-content-панели диалога не получает
+            // высоту от weight'а и без неё схлопывается в 0 строк (строки нельзя выбрать тапом).
+            panel.AddView (st.List, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent, EditorListHeight (st.Rows.Count)));
+
+            LinearLayout rules1 = new LinearLayout (this);
+            rules1.Orientation = Orientation.Horizontal;
+
+            MakeDialogButton (rules1, Resource.String.act_add_all, delegate { AddRuleGroup (st, false); });
+            MakeDialogButton (rules1, Resource.String.act_add_any, delegate { AddRuleGroup (st, true); });
+            MakeDialogButton (rules1, Resource.String.act_add_tag, delegate { ShowTagRuleCascade (st, null); });
+
+            panel.AddView (rules1);
+
+            LinearLayout rules2 = new LinearLayout (this);
+            rules2.Orientation = Orientation.Horizontal;
+
+            MakeDialogButton (rules2, Resource.String.act_add_wild, delegate { ShowWildcardForm (st, null); });
+            MakeDialogButton (rules2, Resource.String.act_edit_rule, delegate { ShowRuleEditForm (st); });
+            MakeDialogButton (rules2, Resource.String.act_del_rule, delegate { DeleteSelectedRule (st); });
+            MakeDialogButton (rules2, Resource.String.act_expr, delegate { ShowRuleExpressionForm (st); });
+
+            panel.AddView (rules2);
+
+            st.Status = new TextView (this);
+            st.Status.SetTextSize (ComplexUnitType.Sp, 11f);
+            panel.AddView (st.Status);
+
+            // Стартовый статус — счётчики черновика в составе полей `NBTE-RULES`: диалог и лог
+            // сверяются глазами ещё до первой мутации.
+            st.SetStatus ("черновик: " + RuleCountsLine (st));
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle (Resource.String.ttl_rules);
+            builder.SetView (panel);
+
+            // OK — коммит ИТОГОМ: один вызов `RulesetCore`, который печатает NBTE-RULES, инвалидирует
+            // обход и обновляет `_searchRules`/кэш канона. Диалог закрывается (штатно, кликом) ДО
+            // входа в рабочий поток, поэтому «OK на занятом потоке» не оставляет висящий диалог:
+            // `BeginBusy` честно откажет, а заметка `ignored (busy): rules` появится в статусе.
+            builder.SetPositiveButton (ButtonOk, delegate {
+                ScriptScope scope = CaptureScope ();
+
+                RunSearchAction ("rules", scope, delegate (ScriptScope s) {
+                    // КАНОН черновика — тот же текст, что печатает `NBTE-RULES` и что принимает
+                    // `ruleset:` из `nbte-act`: редактор и скриптовый вход неразличимы для слоя и для
+                    // логов, отдельного «формата черновика» нет. `Draft` при этом — plain-объекты
+                    // редактора (не модель документа), их канон считается в рабочем потоке безопасно:
+                    // после закрытия диалога черновик больше не мутируется.
+                    return RulesetCore (s, NbtSearchLogic.FormatRules (st.Draft));
+                });
+            });
+
+            // Cancel и аппаратная «назад» — ничего не делают: диалог закрывается штатно, черновик
+            // остаётся неиспользованным, логов НОЛЬ (печать — только у `RulesetCore`, которого на этом
+            // пути нет).
+            builder.SetNegativeButton (ButtonCancel, delegate { });
+            builder.Show ();
+        }
+
+        // Родитель для вставки: выбранный GROUP-узел, иначе — корень (индекс 0). Это перенос
+        // десктопного `RuleTreeController.SelectedOrRootNode` (:89-92), который слой уже реализует
+        // через параметр `parentIndex` мутаций.
+        private static int RuleParentIndex (RulesEditorState st)
+        {
+            NbtRuleRow row = st.SelectedRow ();
+
+            return (row != null && (row.Rule is GroupRule)) ? row.Index : 0;
+        }
+
+        private void AddRuleGroup (RulesEditorState st, bool union)
+        {
+            string error;
+            GroupRule added = NbtSearchLogic.AddGroup (st.Draft, RuleParentIndex (st), union, out error);
+
+            AfterRuleMutation (st, union ? "any" : "all", error, added);
+        }
+
+        private void DeleteSelectedRule (RulesEditorState st)
+        {
+            NbtRuleRow row = st.SelectedRow ();
+
+            if (row == null) {
+                st.SetStatus ("del: выбери строку правила");
+                return;
+            }
+
+            string error;
+            NbtSearchLogic.DeleteRule (st.Draft, row.Index, out error);
+
+            // после удаления выделение теряется (потомки удалены вместе с узлом), поэтому фокус —
+            // «никакой»: `RefreshRuleRows` сам схлопнет индекс в пределах нового списка
+            AfterRuleMutation (st, "del", error, null);
+        }
+
+        // `edit`: wildcard-строка правится wildcard-формой, остальные листы — каскадом «вид тега →
+        // форма значения». Группа не правится: слой меняет leaf заменой объекта (`EditTagRule`), а у
+        // группы меняется только состав детей — для него есть `+ all`/`+ any`/`del`.
+        private void ShowRuleEditForm (RulesEditorState st)
+        {
+            NbtRuleRow row = st.SelectedRow ();
+
+            if (row == null) {
+                st.SetStatus ("edit: выбери строку правила");
+                return;
+            }
+
+            if (row.Rule is GroupRule) {
+                // состав группы правится мутациями детей (`+ all`/`+ any`/`+ tag`/`+ wild` + `del`):
+                // сам слой leaf-мутацией группу не меняет, поэтому здесь нет и попытки
+                st.SetStatus ("edit: группа — это + all/+ any/+ tag/+ wild в неё и del для её детей");
+                return;
+            }
+
+            if (row.Rule is WildcardRule) {
+                ShowWildcardForm (st, row);
+                return;
+            }
+
+            ShowTagRuleCascade (st, row);
+        }
+
+        // Каскад «вид тега → форма значения» для `+ tag` и для `edit` НЕ-wildcard листа.
+        private void ShowTagRuleCascade (RulesEditorState st, NbtRuleRow row)
+        {
+            bool editing = (row != null);
+
+            TagType[] types = SupportedRuleTypes ();
+            string[] labels = new string[types.Length];
+            for (int i = 0; i < types.Length; i++)
+                labels[i] = types[i].ToString ();
+
+            // Предзаполнение по строке: имя и оператор отдаёт слой (`NameOfRule`/`OpTokenOf`).
+            // ЗНАЧЕНИЕ leaf-правила слой наружу строкой НЕ отдаёт (только канон всего дерева), поэтому
+            // при правке оно задаётся заново: выковыривать его из канона означало бы вторую реализацию
+            // грамматики в UI, которой нет ни в слое, ни в легаси.
+            string prefillName = (row == null) ? "" : (NbtSearchLogic.NameOfRule (row.Rule) ?? "");
+            string prefillOp = (row == null) ? "=" : (NbtSearchLogic.OpTokenOf (row.Rule) ?? "=");
+            int index = (row == null) ? -1 : row.Index;
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+
+            // Подпись выбора вида — В ЗАГОЛОВКЕ, а не в `SetMessage`: фреймворковый `AlertDialog` при
+            // заданном `mMessage` НЕ показывает список `SetItems` (в `AlertController` пунктам не
+            // остаётся места) — доказано `uiautomator dump` на устройстве: в окне оставались только
+            // заголовок, текст и кнопки, без пунктов. Рабочий образец — `AndroidFormHost.PickTagType`
+            // (`AndroidFormHost.cs:481`: `SetTitle (литерал)` + `SetItems (…)`, БЕЗ `SetMessage`).
+            // Ресурсный `ttl_rules` остаётся на основном диалоге редактора (`ShowRulesEditor`).
+            builder.SetTitle (editing ? "Edit tag rule: tag type" : "New tag rule: tag type");
+
+            // Продолжение каскада — в колбэке: `SetItems` сам закрывает список и отдаёт индекс пункта
+            // (`Which`), поэтому вложенный выбор вида не перекрывает основной диалог и не блокирует
+            // поток (блокирующий `AndroidFormHost.PickTagType` здесь недопустим — см. шапку раздела).
+            builder.SetItems (labels, delegate (object sender, DialogClickEventArgs e) {
+                int picked = e.Which;
+                if (picked < 0 || picked >= types.Length)
+                    return;
+
+                ShowRuleLeafForm (st,
+                                  (editing ? "Edit " : "New ") + types[picked] + " rule",
+                                  prefillName, prefillOp, "",
+                                  delegate (string ruleName, string opToken, string value) {
+                                      string error;
+                                      SearchRule added;
+
+                                      if (editing)
+                                          added = NbtSearchLogic.EditTagRule (st.Draft, index, types[picked], ruleName, opToken, value, out error);
+                                      else
+                                          added = NbtSearchLogic.AddTagRule (st.Draft, RuleParentIndex (st), types[picked], ruleName, opToken, value, out error);
+
+                                      AfterRuleMutation (st, (editing ? "edit " : "add ") + types[picked], error, added);
+                                  });
+            });
+
+            builder.Show ();
+        }
+
+        // `+ wild` / `edit` wildcard-строки. Операторы wildcard — только `=`/`!=`/`any` (грамматика в
+        // шапке `NbtSearchLogic`), поэтому форма не обещает `contains`/`starts`.
+        private void ShowWildcardForm (RulesEditorState st, NbtRuleRow row)
+        {
+            bool editing = (row != null);
+            int index = (row == null) ? -1 : row.Index;
+
+            ShowRuleLeafForm (st, editing ? "Edit wildcard rule" : "New wildcard rule",
+                              (row == null) ? "*" : (NbtSearchLogic.NameOfRule (row.Rule) ?? ""),
+                              (row == null) ? "=" : (NbtSearchLogic.OpTokenOf (row.Rule) ?? "="),
+                              // значение wildcard по умолчанию `*`: имя и значение wildcard-токена —
+                              // паттерны, поэтому `wildcard:*=*` матчит любой тег и правило можно
+                              // править, а не заполнять с нуля
+                              (row == null) ? "*" : "",
+                              delegate (string ruleName, string opToken, string value) {
+                                  string error;
+                                  WildcardRule added;
+
+                                  if (editing)
+                                      added = NbtSearchLogic.EditWildcardRule (st.Draft, index, ruleName, opToken, value, out error);
+                                  else
+                                      added = NbtSearchLogic.AddWildcardRule (st.Draft, RuleParentIndex (st), ruleName, opToken, value, out error);
+
+                                  AfterRuleMutation (st, (editing ? "edit " : "add ") + "wildcard", error, added);
+                              });
+        }
+
+        // Форма leaf-правила: `name` / `op` / `value`. Все три поля — текстовые (`ClassText`): разбор
+        // оператора и значения делает слой (`TryParseNumericOp`/`TryParseStringOp`/`TryParseWildcardOp`
+        // + `TryRuleLongValue`/`TryRuleDoubleValue`), а числовая клавиатура только мешает операторам
+        // `any`/`contains`/`!contains`.
+        private void ShowRuleLeafForm (RulesEditorState st, string caption, string name, string op, string value, Action<string,string,string> apply)
+        {
+            LinearLayout column = new LinearLayout (this);
+            column.Orientation = Orientation.Vertical;
+            column.SetPadding (Dp (12), Dp (2), Dp (12), Dp (2));
+
+            EditText nameEdit = NewDialogEdit (name);
+            EditText opEdit = NewDialogEdit (op);
+            EditText valueEdit = NewDialogEdit (value);
+
+            AddDialogField (column, "name", nameEdit);
+            AddDialogField (column, "op (= != > < any / contains starts ends)", opEdit);
+            AddDialogField (column, "value", valueEdit);
+
+            ScrollView scroll = new ScrollView (this);
+            column.LayoutParameters = new ViewGroup.LayoutParams (ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            scroll.AddView (column);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle (Resource.String.ttl_rules);
+            builder.SetMessage (caption);
+            builder.SetView (scroll);
+
+            // Отказ мутации показывается в статусе ОСНОВНОГО диалога редактора: черновик при этом не
+            // меняется (слой не добавляет ничего при `error`), поэтому «форму не приняли» видно прямо
+            // под списком строк, а не только коротким Toast'ом.
+            builder.SetPositiveButton (ButtonOk, delegate {
+                apply (TextOf (nameEdit), TextOf (opEdit), TextOf (valueEdit));
+            });
+
+            builder.SetNegativeButton (ButtonCancel, delegate { });
+            builder.Show ();
+        }
+
+        // `expr`: выражение правил как механизм редактирования — то же самое поле принимает
+        // `ruleset:` из `nbte-act`, его же печатает `NBTE-RULES`, поэтому «строка ↔ дерево» делает
+        // единственный в проекте парсер/канон (`TryParseRules`/`FormatRules`), а не редактор.
+        private void ShowRuleExpressionForm (RulesEditorState st)
+        {
+            EditText edit = new EditText (this);
+            edit.SetTextSize (ComplexUnitType.Sp, 13f);
+
+            // Одна строка: многострочное выражение дало бы `expr=` с переводом строки, а регэксп
+            // `RulesRx` ждёт `\S+` (формат зафиксирован в `NbtProbeLog.cs`).
+            edit.SetSingleLine (true);
+            edit.InputType = InputTypes.ClassText;
+
+            // Канон черновика (plain-объекты, не модель документа) — предзаполнение поля.
+            edit.Text = NbtSearchLogic.FormatRules (st.Draft);
+
+            ScrollView scroll = new ScrollView (this);
+            edit.LayoutParameters = new ViewGroup.LayoutParams (ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            scroll.AddView (edit);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle (Resource.String.ttl_rules);
+            builder.SetMessage ("Rule expression");
+            builder.SetView (scroll);
+
+            builder.SetPositiveButton (ButtonOk, delegate {
+                RootRule parsed;
+                string error;
+
+                if (!NbtSearchLogic.TryParseRules (TextOf (edit), out parsed, out error)) {
+                    // отказ: черновик НЕ меняется — то же правило, что у `RulesetCore` с `result=error`
+                    // (старый набор остаётся действующим, одна опечатка не «стирает» поиск)
+                    st.SetStatus ("expr: " + (error ?? NbtSearchLogic.ErrorEmptyExpression));
+                    return;
+                }
+
+                st.Draft = parsed;
+
+                // выделение после замены черновика — на корне: `FlattenRules` даёт pre-order, и
+                // следующий `+ tag`/`+ all` вставляется именно в корень, а не в «бывшую» строку
+                AfterRuleMutation (st, "expr", null, st.Draft);
+            });
+
+            builder.SetNegativeButton (ButtonCancel, delegate { });
+            builder.Show ();
+        }
+
+        // Пересъёмка строк после мутации + выделение изменённого узла. `focus` — объект правила,
+        // который вернули `Add*`/`Edit*`: индекс после вставки сдвигается, поэтому выделение ищется по
+        // ссылке в СВЕЖЕМ pre-order-списке, а не берётся «вслепую» за последний индекс.
+        private void RefreshRuleRows (RulesEditorState st, SearchRule focus)
+        {
+            st.Rows = NbtSearchLogic.FlattenRules (st.Draft);
+
+            if (focus != null)
+                st.Selected = IndexOfRuleRow (st, focus);
+            else if (st.Selected >= st.Rows.Count)
+                st.Selected = -1;
+
+            List<string> lines = new List<string> (st.Rows.Count);
+            foreach (NbtRuleRow row in st.Rows)
+                lines.Add (RuleRowText (row));
+
+            st.Adapter.SetLines (lines);
+
+            if (st.List != null && st.Selected > 0)
+                st.List.SetSelection (st.Selected);
+
+            st.Adapter.SetSelected (st.Selected);
+        }
+
+        private void AfterRuleMutation (RulesEditorState st, string what, string error, SearchRule focus)
+        {
+            RefreshRuleRows (st, focus);
+
+            if (string.IsNullOrEmpty (error)) {
+                st.SetStatus (what + ": " + RuleCountsLine (st));
+                return;
+            }
+
+            // отказ мутации — и в статусе диалога, и Toast'ом: список пересобирается, и без всплывающей
+            // заметки «строки-то не изменились» выглядят как успешное добавление
+            st.SetStatus (what + ": " + error);
+            ToastNote (what + ": " + error);
+        }
+
+        private static int IndexOfRuleRow (RulesEditorState st, SearchRule rule)
+        {
+            for (int i = 0; i < st.Rows.Count; i++) {
+                if (st.Rows[i] != null && ReferenceEquals (st.Rows[i].Rule, rule))
+                    return i;
+            }
+
+            return -1;
+        }
+
+        // Счётчики черновика в том же составе, что печатает `NBTE-RULES` (`leaves/groups/maxdepth`),
+        // чтобы диалог и лог сверялись глазами. Считает слой.
+        private static string RuleCountsLine (RulesEditorState st)
+        {
+            return "leaf " + NbtSearchLogic.CountLeaves (st.Draft)
+                   + ", групп " + NbtSearchLogic.CountGroups (st.Draft)
+                   + ", глубина " + NbtSearchLogic.MaxDepth (st.Draft);
+        }
+
+        // Текст строки дерева правил: отступ `"  " * Depth` + токен вида + пробел + `RuleDisplay`.
+        // Для ГРУПП токен берётся НЕ из `KindTokenOf`: в алфавите слоя нет групповых токенов
+        // (`RuleKindTokens` = byte…wildcard), и `KindTokenOf` на группе вернул бы `int`
+        // («int Search Rules»); канон того же узла в `FormatRules` — `all(`/`any(`, отсюда и токены.
+        private static string RuleRowText (NbtRuleRow row)
+        {
+            if (row == null || row.Rule == null)
+                return "";
+
+            StringBuilder indent = new StringBuilder ();
+            for (int i = 0; i < row.Depth; i++)
+                indent.Append ("  ");
+
+            SearchRule rule = row.Rule;
+            string kind = (rule is GroupRule) ? ((rule is UnionRule) ? "any" : "all") : NbtSearchLogic.KindTokenOf (rule);
+
+            return indent.ToString () + kind + " " + NbtSearchLogic.RuleDisplay (rule);
+        }
+
+        // Семь видов, которые вообще умеют быть правилами: `NbtEditScript.CreatableTagTypes`,
+        // отфильтрованные по `NbtSearchLogic.IsRuleTypeSupported`. Массивные типы, TAG_List и
+        // TAG_Compound в список не попадают — правило такого вида слой отвергает
+        // (`ErrorUnsupportedRuleType`), и тип правила ОБЯЗАН совпасть с типом матчащегося тега.
+        private static TagType[] SupportedRuleTypes ()
+        {
+            List<TagType> list = new List<TagType> ();
+
+            foreach (TagType type in NbtEditScript.CreatableTagTypes) {
+                if (NbtSearchLogic.IsRuleTypeSupported (type))
+                    list.Add (type);
+            }
+
+            return list.ToArray ();
+        }
+
+        // ---- редактор множества замен ----
+
+        // `Repl`: рабочий поток снимает строки набора замен, на UI открывается диалог с уже
+        // НЕМЕДЛЕННЫМИ операциями (каждая — своя `NBTE-REPLSET`).
+        private void DoEditReplacements ()
+        {
+            if (!BeginBusy ("replset"))
+                return;
+
+            Task.Run (delegate {
+                int count;
+                List<string> lines = ReplacementLinesCore (out count);
+
+                RunOnUiThread (delegate {
+                    EndBusy ();
+                    RefreshSearchChrome ();
+                    ShowReplacementsEditor (lines, count);
+                });
+            });
+        }
+
+        // Рабочий поток: строки набора замен — `<TagType> <имя> = <display>` — и их число
+        // (`NbtSearchLogic.CountReplacementTags`). Тип и значение берутся из детей корня замен
+        // (`ReplacementRootCore().Nodes`), который лениво создаётся тем же ядром, что и операции.
+        // Корень замен НЕ раскрывается: `TagCompoundDataNode.ExpandCore` ДОБАВЛЯЕТ детей, не очищая
+        // список (ловушка слоя, комментарий `AddReplacementTag`), а раскрытым его держит сама мутация
+        // `AddReplacementTag`.
+        private List<string> ReplacementLinesCore (out int count)
+        {
+            List<string> lines = new List<string> ();
+            DataNode repl = ReplacementRootCore ();
+            count = 0;
+
+            try {
+                count = NbtSearchLogic.CountReplacementTags (repl);
+
+                foreach (DataNode child in repl.Nodes) {
+                    TagDataNode tag = child as TagDataNode;
+                    if (tag == null)
+                        continue;
+
+                    string tagType = (tag.Tag != null) ? NbtEditLogic.TagTypeName (tag.Tag) : "-";
+                    lines.Add (tagType + " " + NodeNameOf (tag) + " = " + NbtEditLogic.SafeDisplay (tag));
+                }
+            } catch (Exception e) {
+                NbtProbeLog.Failure (ReplSetProbePath (null), "replset-list: " + e.GetType ().Name + ": " + e.Message);
+            }
+
+            return lines;
+        }
+
+        private void ShowReplacementsEditor (List<string> lines, int count)
+        {
+            ReplEditorState st = new ReplEditorState ();
+            st.Adapter = new EditorRowAdapter (this);
+
+            LinearLayout panel = new LinearLayout (this);
+            panel.Orientation = Orientation.Vertical;
+            panel.SetPadding (Dp (8), Dp (4), Dp (8), Dp (4));
+
+            st.List = new ListView (this);
+            st.List.Adapter = st.Adapter;
+            st.List.ItemClick += delegate (object sender, AdapterView.ItemClickEventArgs e) {
+                st.Selected = e.Position;
+                st.Adapter.SetSelected (e.Position);
+                st.SetStatus ("выбрана замена: " + TextOfLine (st, e.Position));
+            };
+
+            panel.AddView (st.List, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent, EditorListHeight ((lines != null) ? lines.Count : 1)));
+
+            // Переключатель `Del match` в этом диалоге НЕ дублируется: он уже есть в ряду `search2`
+            // и печатает `NBTE-REPLSET op=delmatch`, а два переключателя на одно состояние означали бы
+            // разошедшиеся подписи в дампе.
+            LinearLayout replRow = new LinearLayout (this);
+            replRow.Orientation = Orientation.Horizontal;
+
+            MakeDialogButton (replRow, Resource.String.act_repl_add, delegate { ShowReplacementAddCascade (st); });
+            MakeDialogButton (replRow, Resource.String.act_repl_del, delegate { ConfirmReplacementDelete (st); });
+            MakeDialogButton (replRow, Resource.String.act_repl_clear, delegate { DoReplClear (st); });
+
+            panel.AddView (replRow);
+
+            st.Status = new TextView (this);
+            st.Status.SetTextSize (ComplexUnitType.Sp, 11f);
+            panel.AddView (st.Status);
+
+            SetReplacementLines (st, lines, count);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle (Resource.String.ttl_repl);
+            builder.SetView (panel);
+
+            // OK только закрывает диалог: операции набора замен НЕМЕДЛЕННЫЕ, «коммита набора» нет —
+            // множество замен применяется в момент `Replace`/`Replace all`.
+            builder.SetPositiveButton (ButtonOk, delegate { });
+            builder.Show ();
+        }
+
+        // Одна и та же механика для всех трёх операций: ядро + ПЕРЕСНИМ строк в ОДНОМ рабочем потоке
+        // (отдельный `Task.Run` читал бы и менял `_replacementRoot` параллельно с операцией), а на UI
+        // уходит готовый список.
+        private ActionOutcome ReplAddOpCore (ScriptScope scope, ReplEditorState st, string typeToken, string name, string value)
+        {
+            ActionOutcome outcome = ReplAddCore (scope, typeToken, name, value);
+            PublishReplacementLines (st);
+
+            return outcome;
+        }
+
+        private ActionOutcome ReplDeleteOpCore (ScriptScope scope, ReplEditorState st, string name)
+        {
+            ActionOutcome outcome = ReplDeleteCore (scope, name);
+            PublishReplacementLines (st);
+
+            return outcome;
+        }
+
+        private ActionOutcome ReplClearOpCore (ScriptScope scope, ReplEditorState st)
+        {
+            ActionOutcome outcome = ReplClearCore (scope);
+            PublishReplacementLines (st);
+
+            return outcome;
+        }
+
+        // Вызывается ИЗ РАБОЧЕГО ПОТОКА сразу после ядра: строки уже посчитаны, виджеты диалога
+        // обновляются через `RunOnUiThread`.
+        private void PublishReplacementLines (ReplEditorState st)
+        {
+            int count;
+            List<string> lines = ReplacementLinesCore (out count);
+
+            RunOnUiThread (delegate { SetReplacementLines (st, lines, count); });
+        }
+
+        // Обновление списка диалога: `count` — снятое в рабочем потоке число тегов замен
+        // (`CountReplacementTags`), а не `Lines.Count`: строка-заглушка пустого набора не должна
+        // выглядеть как одна замена.
+        private void SetReplacementLines (ReplEditorState st, List<string> lines, int count)
+        {
+            st.Lines = (lines != null) ? lines : new List<string> ();
+
+            if (st.Lines.Count == 0) {
+                // пустой набор показывается одной строкой-заглушкой: пустой `ListView` не отличим от
+                // незагруженного списка, а `del` по такой строке честно объясняется в статусе
+                st.Lines.Add ("none");
+            }
+
+            if (st.Selected >= st.Lines.Count)
+                st.Selected = -1;
+
+            st.Adapter.SetLines (st.Lines);
+            st.Adapter.SetSelected (st.Selected);
+            st.SetStatus ("замен: " + count.ToString (System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // `add`: каскад «вид тега → форма» (НЕБЛОКИРУЮЩИЙ, как в редакторе правил) и немедленный
+        // `ReplAddCore` — тот же путь, что `repladd:` из `nbte-act`.
+        private void ShowReplacementAddCascade (ReplEditorState st)
+        {
+            TagType[] types = NbtEditScript.CreatableTagTypes;
+            string[] labels = new string[types.Length];
+            for (int i = 0; i < types.Length; i++)
+                labels[i] = types[i].ToString ();
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+
+            // Тот же приём, что у выбора вида тега в редакторе правил: подпись — В ЗАГОЛОВКЕ, потому
+            // что `SetMessage` + `SetItems` во фреймворковом `AlertDialog` оставляет окно БЕЗ пунктов
+            // (проверка на устройстве, `uiautomator dump`), а рабочий образец — `AndroidFormHost.cs:481`.
+            // Ресурсный `ttl_repl` остаётся на основном диалоге редактора замен.
+            builder.SetTitle ("New replacement tag: tag type");
+            builder.SetItems (labels, delegate (object sender, DialogClickEventArgs e) {
+                int picked = e.Which;
+                if (picked < 0 || picked >= types.Length)
+                    return;
+
+                ShowReplacementAddForm (st, types[picked]);
+            });
+            builder.Show ();
+        }
+
+        // Форма `add`: `name` / `value`. Поле `size` для `IsSizedType` НЕ показывается осознанно:
+        // ядро `ReplAddCore` вызывает `AddReplacementTag (…, (string) null)`, то есть массивная замена
+        // всегда создаётся пустой (hex-редактор массивов — фаза S10), и поле размера создало бы в UI
+        // значение, которое никуда не уходит (запрет «UI не должен врать», report.md §6).
+        private void ShowReplacementAddForm (ReplEditorState st, TagType type)
+        {
+            LinearLayout column = new LinearLayout (this);
+            column.Orientation = Orientation.Vertical;
+            column.SetPadding (Dp (12), Dp (2), Dp (12), Dp (2));
+
+            EditText nameEdit = NewDialogEdit ("");
+            EditText valueEdit = NewDialogEdit ("");
+
+            AddDialogField (column, "name", nameEdit);
+            AddDialogField (column, "value", valueEdit);
+
+            ScrollView scroll = new ScrollView (this);
+            column.LayoutParameters = new ViewGroup.LayoutParams (ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            scroll.AddView (column);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle (Resource.String.ttl_repl);
+            builder.SetMessage ("New replacement tag " + type);
+            builder.SetView (scroll);
+
+            builder.SetPositiveButton (ButtonOk, delegate {
+                ScriptScope scope = CaptureScope ();
+                string typeToken = type.ToString ();
+                string name = TextOf (nameEdit);
+                string value = TextOf (valueEdit);
+
+                RunSearchAction ("repladd", scope, delegate (ScriptScope s) {
+                    return ReplAddOpCore (s, st, typeToken, name, value);
+                });
+            });
+
+            builder.SetNegativeButton (ButtonCancel, delegate { });
+            builder.Show ();
+        }
+
+        // `del`: подтверждение существующим `AlertDialog.Builder` + `SetMessage` (не блокирующее),
+        // имя — из снятой строки, а НЕ из дерева замен: тред-контракт разрешает UI видеть только
+        // строки, полученные из рабочего потока. Разделитель имени — первый ` = ` и первый пробел;
+        // имя с встроенным ` = ` дало бы отказ ядра `replacement tag not found: …`, то есть честную
+        // ошибку вместо молчаливого удаления не того тега.
+        private void ConfirmReplacementDelete (ReplEditorState st)
+        {
+            string line = TextOfLine (st, st.Selected);
+            string name = ReplacementNameOfLine (line);
+
+            if (string.IsNullOrEmpty (name)) {
+                st.SetStatus ("del: выбери строку замены");
+                return;
+            }
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle (Resource.String.ttl_repl);
+            builder.SetMessage ("Delete replacement tag: " + name);
+            builder.SetPositiveButton (ButtonYes, delegate {
+                ScriptScope scope = CaptureScope ();
+
+                RunSearchAction ("repldel", scope, delegate (ScriptScope s) { return ReplDeleteOpCore (s, st, name); });
+            });
+            builder.SetNegativeButton (ButtonNo, delegate { });
+            builder.Show ();
+        }
+
+        private void DoReplClear (ReplEditorState st)
+        {
+            ScriptScope scope = CaptureScope ();
+
+            RunSearchAction ("replclear", scope, delegate (ScriptScope s) { return ReplClearOpCore (s, st); });
+        }
+
+        private static string ReplacementNameOfLine (string line)
+        {
+            if (string.IsNullOrEmpty (line) || line == "none")
+                return null;
+
+            int eq = line.IndexOf (" = ", StringComparison.Ordinal);
+            string head = (eq > 0) ? line.Substring (0, eq) : line;
+
+            int space = head.IndexOf (' ');
+            if (space <= 0 || space >= head.Length - 1)
+                return null;
+
+            return head.Substring (space + 1);
+        }
+
+        private string TextOfLine (ReplEditorState st, int position)
+        {
+            if (st == null || st.Lines == null || position < 0 || position >= st.Lines.Count)
+                return "";
+
+            return st.Lines[position] ?? "";
+        }
+
+        // ---- мелкие служебные виджеты диалогов ----
+
+        // Кнопка ряда диалога — compact-копия `MakeSearchAction` (11 sp, `SetMinWidth(0)`, отступ
+        // 2 dp, вес 1), НО активная сразу: ряды редакторов не входят в машину состояний панели
+        // (`ApplySearchActionState`), а от повторного входа защищает только `BeginBusy` внутри ядер.
+        private Button MakeDialogButton (LinearLayout row, int labelRes, Action handler)
+        {
+            Button button = new Button (this);
+            button.Text = GetString (labelRes);
+            button.SetTextSize (ComplexUnitType.Sp, 11f);
+            button.SetSingleLine (true);
+            button.SetMinWidth (0);
+            button.SetPadding (Dp (2), button.PaddingTop, Dp (2), button.PaddingBottom);
+            button.Click += delegate { handler (); };
+
+            row.AddView (button, new LinearLayout.LayoutParams (0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            return button;
+        }
+
+        private void AddDialogField (LinearLayout column, string label, EditText edit)
+        {
+            // Подпись поля — литерал в коде: контракт `uiautomator dump` завязан на подписи кнопок и
+            // заголовки (`text=`), а подсказки полей в нём не участвуют — так же, как `Name`/`Size` в
+            // `AndroidFormHost.AddLabeled`.
+            TextView caption = new TextView (this);
+            caption.SetTextSize (ComplexUnitType.Sp, 11f);
+            caption.Text = label;
+            caption.SetSingleLine (false);
+
+            column.AddView (caption);
+            column.AddView (edit);
+        }
+
+        private EditText NewDialogEdit (string initial)
+        {
+            EditText edit = new EditText (this);
+            edit.SetTextSize (ComplexUnitType.Sp, 13f);
+            edit.SetSingleLine (true);
+            edit.InputType = InputTypes.ClassText;
+
+            if (!string.IsNullOrEmpty (initial))
+                edit.Text = initial;
+
+            return edit;
+        }
+
+        private static string TextOf (EditText edit)
+        {
+            return (edit == null || edit.Text == null) ? "" : edit.Text;
+        }
+
+        // Высота списка в диалоге: явная, потому что `ListView` внутри wrap-content-панели AlertDialog
+        // высоты от weight'а не получает и схлопывается в ноль (строки нельзя выбрать тапом).
+        private int EditorListHeight (int rows)
+        {
+            int rowHeight = Dp (30);
+            int count = (rows < 1) ? 1 : rows;
+            int height = count * rowHeight;
+
+            try {
+                int screen = (Resources != null && Resources.DisplayMetrics != null)
+                    ? (Resources.DisplayMetrics.HeightPixels / 2)
+                    : 0;
+
+                if (screen > 0 && height > screen)
+                    height = screen;
+            } catch (Exception) {
+                // нет DisplayMetrics — остаётся высота по числу строк
+            }
+
+            return height + Dp (8);
+        }
+
+        // ---- состояние и виджеты диалогов ----
+
+        // Черновик правил: ОТДЕЛЬНОЕ дерево `NBTExplorer.Model.Search.*` (plain-объекты), плоские
+        // строки, выбранная строка и виджеты диалога. Живёт, пока открыт диалог; на Cancel просто
+        // выбрасывается — в действующий набор правил и в лог не попадает ничего.
+        private sealed class RulesEditorState
+        {
+            public RootRule Draft;
+            public List<NbtRuleRow> Rows = new List<NbtRuleRow> ();
+            public int Selected = -1;
+            public EditorRowAdapter Adapter;
+            public ListView List;
+            public TextView Status;
+
+            public NbtRuleRow SelectedRow ()
+            {
+                return (Selected >= 0 && Selected < Rows.Count) ? Rows[Selected] : null;
+            }
+
+            public void SetStatus (string text)
+            {
+                if (Status != null)
+                    Status.Text = text ?? "";
+            }
+        }
+
+        // Состояние диалога набора замен: строки, снятые рабочим потоком, плюс виджеты.
+        private sealed class ReplEditorState
+        {
+            public List<string> Lines = new List<string> ();
+            public int Selected = -1;
+            public EditorRowAdapter Adapter;
+            public ListView List;
+            public TextView Status;
+
+            public void SetStatus (string text)
+            {
+                if (Status != null)
+                    Status.Text = text ?? "";
+            }
+        }
+
+        // Адаптер строк обоих редакторов: один `TextView` на строку. Собственная подсветка выбранной
+        // строки нужна, потому что штатный activated-selector темы недоступен без AndroidX
+        // (report.md §3), а выделение строки — единственный способ указать, к какому правилу или
+        // замене относятся кнопки `edit`/`del`.
+        private sealed class EditorRowAdapter : BaseAdapter
+        {
+            // Цвет выбранной строки — тот же, что у дерева тегов (`NbtTreeAdapter.SelectedRowColor`):
+            // тема приложения — `@android:style/Theme.DeviceDefault.Light` (манифест), стандартный
+            // тёмный activated-фон нечитаем.
+            private const string SelectedRowColor = "#D6E7F7";
+
+            private readonly MainActivity _owner;
+            private readonly List<string> _lines = new List<string> ();
+            private int _selected = -1;
+
+            public EditorRowAdapter (MainActivity owner)
+            {
+                _owner = owner;
+            }
+
+            public void SetLines (List<string> lines)
+            {
+                _lines.Clear ();
+                if (lines != null)
+                    _lines.AddRange (lines);
+
+                NotifyDataSetChanged ();
+            }
+
+            public void SetSelected (int position)
+            {
+                _selected = position;
+                NotifyDataSetChanged ();
+            }
+
+            public override int Count {
+                get { return _lines.Count; }
+            }
+
+            public override long GetItemId (int position)
+            {
+                return position;
+            }
+
+            // Указатель живёт в C#-списке, Java-объект для `GetItem` не нужен (тот же приём, что у
+            // `NbtTreeAdapter.GetItem`).
+            public override Java.Lang.Object GetItem (int position)
+            {
+                return null;
+            }
+
+            public override View GetView (int position, View convertView, ViewGroup parent)
+            {
+                TextView view = convertView as TextView;
+
+                if (view == null) {
+                    view = new TextView (_owner);
+                    view.SetTextSize (ComplexUnitType.Sp, 12f);
+                    view.SetSingleLine (true);
+
+                    // канон правила длиннее ширины экрана — обрезаем многоточием, отступ строки при
+                    // этом остаётся частью текста (`RuleRowText`), поэтому вложенность видна всегда
+                    view.Ellipsize = TruncateAt.End;
+                }
+
+                int pad = _owner.Dp (4);
+                view.SetPadding (pad, pad, pad, pad);
+
+                view.Text = (position >= 0 && position < _lines.Count) ? _lines[position] : "";
+
+                // Фон обязан выставляться на КАЖДОЙ строке, включая сброс в Transparent: `convertView`
+                // переиспользуется ListView, иначе подсветка «уезжает» на чужие строки при прокрутке
+                // (та же ловушка §6, что с padding в `NbtTreeAdapter.GetView`).
+                view.SetBackgroundColor ((position == _selected && _selected >= 0)
+                    ? Color.ParseColor (SelectedRowColor)
+                    : Color.Transparent);
+
+                return view;
+            }
+        }
+
         // ---- фаза S9b-2: строка состояния панели в сводке ----
 
-        // `search mode: name, del match: off, replacements: 0` — ТРИ значения, которые меняются
-        // тапами по панели и без реального поиска (`_searchSummary` появляется только после
-        // запуска обхода), поэтому смоук сверяет переключение режима и `Del match` именно по ней.
+        // `rules: all(byte:Difficulty=2), search mode: name, del match: off, replacements: 0` — ЧЕТЫРЕ
+        // значения, которые меняются тапами по панели и без реального поиска (`_searchSummary`
+        // появляется только после запуска обхода), поэтому смоук сверяет переключение режима,
+        // `Del match` и результат редактора правил именно по ней.
         private string SearchChromeText ()
         {
-            return "search mode: " + CurrentSearchMode ()
+            return "rules: " + RulesSummaryForStatus ()
+                   + ", search mode: " + CurrentSearchMode ()
                    + ", del match: " + (_deleteMatching ? "on" : "off")
                    + ", replacements: " + ReplacementCountForStatus ().ToString (System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // Сегмент `rules:` берётся ТОЛЬКО из кэша `_rulesSummaryCache`: `NbtSearchLogic.FormatRules`
+        // читает дерево правил, а оно принадлежит рабочему потоку (тред-контракт фазы S9b), так что
+        // пересчитывать канон на UI-потоке нельзя. Кэш пишут `RulesetCore` и `CaptureActionState`.
+        // `none` — «правил нет» (`_searchRules == null`); пустое правило показывается как канон
+        // `all()`, потому что легаси-семантика `all()` истинна и это ДРУГОЙ набор, а не его отсутствие.
+        private string RulesSummaryForStatus ()
+        {
+            return string.IsNullOrEmpty (_rulesSummaryCache) ? "none" : _rulesSummaryCache;
         }
 
         private int ReplacementCountForStatus ()
@@ -2940,10 +4034,11 @@ namespace NBTExplorer.Android
             string status = StatusLine ();
             string head = string.IsNullOrEmpty (_openSummary) ? status : _openSummary + "\n" + status;
 
-            // фаза S9b-2: отдельная строка СОСТОЯНИЯ ПАНЕЛИ ПОИСКА — текущий режим, флаг «удалять
-            // совпавшие» и число тегов замен. Она нужна рядом с `_searchSummary`, потому что эти три
-            // значения меняются тапами по панели и БЕЗ реального запуска обхода (прогресс поиска
-            // появляется только после `Find`), а смоук сверяет переключение режима и `Del match` по
+            // фаза S9b-2: отдельная строка СОСТОЯНИЯ ПАНЕЛИ ПОИСКА — канон набора правил (сегмент
+            // `rules:`, добавлен фазой S9b-2b), текущий режим, флаг «удалять совпавшие» и число тегов
+            // замен. Она нужна рядом с `_searchSummary`, потому что эти значения меняются тапами по
+            // панели и БЕЗ реального запуска обхода (прогресс поиска появляется только после `Find`),
+            // а смоук сверяет переключение режима, `Del match` и результат редактора правил по
             // `uiautomator dump`. Строка печатается, пока открыт документ либо панель видна.
             if (_treeRoot != null || SearchPanelVisible ())
                 head = head + "\n" + SearchChromeText ();

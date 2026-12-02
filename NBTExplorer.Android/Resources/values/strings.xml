@@ -47,4 +47,33 @@
   <string name="act_del_match_on">Del match: on</string>
   <string name="act_close">Close</string>
   <string name="hint_search">Name or value</string>
+
+  <!--
+    Подписи редакторов поиска фазы S9b-2b (третий ряд `_searchPanel` + диалоги поверх него).
+    Правила те же, что у панелей S8/S9b-2: смоук ищет виджет в `uiautomator dump` по `text=`,
+    поэтому подпись обязана быть ресурсной и буквально сверяемой. Ряд `search3` компактный
+    (`MakeSearchAction`: 11 sp, `SetMinWidth(0)`, отступ 2 dp), поэтому `+ tag`/`+ wild` на узком
+    экране обрезаются по ширине — в дампе `text=` остаётся ПОЛНЫМ текстом, тексты ради ширины
+    менять нельзя. `ttl_rules`/`ttl_repl` — заголовки ОСНОВНЫХ диалогов редакторов и форм с полями
+    ввода (`SetView` + `SetMessage`, как в `AndroidFormHost.PromptText`). У окон со списком пунктов
+    (`SetItems`: выбор вида тега) заголовок — ЛИТЕРАЛ в коде: во фреймворковом `AlertDialog` заданный
+    `SetMessage` вытесняет список, и окно остаётся без пунктов (проверено `uiautomator dump` на
+    устройстве), а рабочий образец — `AndroidFormHost.cs:481` (`SetTitle ("…")` + `SetItems (…)`).
+    Порядок подписей равен порядку кнопок в рядах: `Rules` `Repl`; `+ all` `+ any` `+ tag`;
+    `+ wild` `edit` `del` `expr`; `add` `del` `clear`.
+  -->
+  <string name="act_rules">Rules</string>
+  <string name="act_repl">Repl</string>
+  <string name="act_add_all">+ all</string>
+  <string name="act_add_any">+ any</string>
+  <string name="act_add_tag">+ tag</string>
+  <string name="act_add_wild">+ wild</string>
+  <string name="act_edit_rule">edit</string>
+  <string name="act_del_rule">del</string>
+  <string name="act_expr">expr</string>
+  <string name="act_repl_add">add</string>
+  <string name="act_repl_del">del</string>
+  <string name="act_repl_clear">clear</string>
+  <string name="ttl_rules">Search rules</string>
+  <string name="ttl_repl">Replacement tags</string>
 </resources>
