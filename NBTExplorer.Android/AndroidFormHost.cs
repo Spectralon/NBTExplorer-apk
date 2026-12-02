@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
 using System.Threading;
 using Android.App;
 using Android.Content;
@@ -44,8 +42,8 @@ namespace NBTExplorer.Android
         private const string ButtonOk = "OK";
         private const string ButtonCancel = "Cancel";
 
-        private const string HexError = "Each value must be one byte in hexadecimal (00 to FF).";
-        private const string HexSizeError = "The byte count must be a multiple of the element size.";
+        // Сообщения об ошибках hex-редактирования живут в чистом слое `NbtHexModel` (фаза S10a):
+        // `HexError`, `HexSizeError` — константы того же файла, их сверяет зонд `s10probe`.
 
         // Типы ввода EditText (`Android.Text.InputTypes`), выбранные по типу тега.
         // СВОЙСТВО `TextView.InputType` в привязке Mono.Android 34 имеет тип enum
@@ -293,20 +291,42 @@ namespace NBTExplorer.Android
 
         // Массивные теги (TAG_Byte_Array / TAG_Short_Array / TAG_Int_Array / TAG_Long_Array).
         //
-        // ВРЕМЕННЫЙ ПУТЬ ФАЗЫ S8: полноценного hex-редактора (собственный `View`, как планируется
-        // в report.md §3) ещё нет — это ЗАМЕНЯЕТ фаза S10. Здесь рабочий, но простой редактор:
-        // каноничный текст «по одному байту в 16-ричной форме, через пробел» (по 16 байт на строку)
-        // в многострочном EditText. Размер может меняться — легаси `EditByteHexValue`
+        // ВРЕМЕННЫЙ ПУТЬ ФАЗЫ S8 (поведение сохранено один-в-один): полноценного hex-редактора
+        // (собственный `View`, как планируется в report.md §3) ещё нет — здесь рабочий, но простой
+        // редактор: каноничный текст «по одному байту в 16-ричной форме, через пробел» (по 16 байт на
+        // строку) в многострочном EditText. Размер может меняться — легаси `EditByteHexValue`
         // (TagDataNode.cs:343-364) присваивает `data.Data` целиком, в том числе с другой длиной.
+        //
+        // ФАЗА S10a: сам текстовый кодекс, тексты ошибок и валидация размера переехали в ЧИСТЫЙ слой
+        // `NbtHexModel.cs` (его же компилирует desktop-зонд `scripts\verify\s10probe`), а правка
+        // описывается документом `NbtHexModel.HexDocument` — в фазе S10b этим документом начнёт
+        // управлять собственный `View`, ветки отказа и повторов формы при этом остаются прежними.
         private bool EditByteArrayHandler (ByteArrayFormData data)
         {
-            if (data == null || data.Data == null) {
+            if (data == null) {
                 LastOutcome = "fail";
+
+                // О DTO неизвестно ничего: печатаются значения пустого документа по умолчанию
+                // (0 байт, размер элемента 1 — то же нормализующее правило, что ниже).
+                LogHexForm (null, new NbtHexModel.HexDocument (null, 1), "fail");
                 return false;
             }
 
-            int per = (data.BytesPerElement <= 0) ? 1 : data.BytesPerElement;
-            string text = FormatHex (data.Data);
+            int per = NbtHexModel.NormalizeElementSize (data.BytesPerElement);
+            NbtHexModel.HexDocument doc = new NbtHexModel.HexDocument (data.Data, per);
+
+            // ДОКУМЕНТ ПОЗИЦИОНИРУЕТСЯ В КОНЕЦ: у текстового пути каретки нет, и именно так
+            // обеспечиваются честные `caret=` = Length и `sel=` = 0 на ВСЕХ ветках завершения
+            // (ok — после ReplaceAll, cancel/fail — без правки). См. формат в `NbtProbeLog`.
+            doc.SetCaret (doc.Length);
+
+            if (data.Data == null) {
+                LastOutcome = "fail";
+                LogHexForm (data.NodeName, doc, "fail");
+                return false;
+            }
+
+            string text = NbtHexModel.FormatHex (data.Data);
 
             string message = "Bytes of " + (string.IsNullOrEmpty (data.NodeName) ? "tag" : data.NodeName) +
                              " (" + data.Data.Length + " bytes, " + per + " byte(s) per element)." +
@@ -314,16 +334,21 @@ namespace NBTExplorer.Android
 
             while (true) {
                 string input;
-                if (!PromptText ("Edit bytes", message, text, InputMultiline, AutoChannel.Text, out input))
+                if (!PromptText ("Edit bytes", message, text, InputMultiline, AutoChannel.Text, out input)) {
+                    // пользователь отменил форму (Cancel / «назад» / `Abandon()` из OnDestroy)
+                    LogHexForm (data.NodeName, doc, "cancel");
                     return false;
+                }
 
                 byte[] parsed;
                 string error;
-                if (!TryParseHexPairs (input, out parsed, out error)) {
+                if (!NbtHexModel.TryParseHexPairs (input, out parsed, out error)) {
                     LastFormError = error;
 
-                    if (!AllowFormRetry ())
+                    if (!AllowFormRetry ()) {
+                        LogHexForm (data.NodeName, doc, "fail");
                         return false;
+                    }
 
                     ShowNotice (error);
                     continue;
@@ -333,20 +358,39 @@ namespace NBTExplorer.Android
                 // «хвост» из неполного элемента молча отбрасывается (TagDataNode.cs:383/413/447).
                 // Количество байт может меняться — но только кратно размеру элемента, иначе данные
                 // уехали бы тихо.
-                if (per > 1 && parsed.Length % per != 0) {
-                    LastFormError = HexSizeError;
+                if (per > 1 && !NbtHexModel.ValidateElementSize (parsed.Length, per)) {
+                    LastFormError = NbtHexModel.HexSizeError;
 
-                    if (!AllowFormRetry ())
+                    if (!AllowFormRetry ()) {
+                        LogHexForm (data.NodeName, doc, "fail");
                         return false;
+                    }
 
-                    ShowNotice (HexSizeError);
+                    ShowNotice (NbtHexModel.HexSizeError);
                     continue;
                 }
 
+                // ДОКУМЕНТ — единственный источник состояния на момент закрытия формы: после
+                // полной замены он и даёт числа для `bytes=`/`caret=`/`sel=` (см. LogHexForm).
+                doc.ReplaceAll (parsed);
+
                 data.Data = parsed;
                 LastOutcome = "ok";
+                LogHexForm (data.NodeName, doc, "ok");
                 return true;
             }
+        }
+
+        // РОВНО ОДНА печатаемая строка HEX-формата на завершение формы (печататель и эталонный
+        // регэксп — `NbtProbeLog.Hex`/`NbtProbeLog.HexRx`; формат описан в том же файле).
+        //
+        // `caret=`/`sel=` — честное состояние hex-документа на момент закрытия: у ТЕКСТОВОГО пути
+        // каретки нет вовсе, поэтому каретка стоит в конце документа (так ставит её
+        // `HexDocument.ReplaceAll`), а выделение пусто. В фазе S10b, когда правкой будет управлять
+        // собственный `View`, в эти же поля попадут РЕАЛЬНЫЕ каретка и выделение — формат не изменится.
+        private static void LogHexForm (string nodeName, NbtHexModel.HexDocument doc, string result)
+        {
+            NbtProbeLog.Hex (nodeName, doc.Length, doc.BytesPerElement, doc.Caret, doc.SelectionLength, result);
         }
 
         // Форма создания тега: имя (+ размер для массивных типов). Список типов показывает
@@ -950,73 +994,8 @@ namespace NBTExplorer.Android
             }
         }
 
-        // Каноничный текст массива: 2 hex-цифры на байт, верхний регистр, по 16 байт на строку.
-        private static string FormatHex (byte[] data)
-        {
-            StringBuilder sb = new StringBuilder ();
-
-            for (int i = 0; i < data.Length; i++) {
-                if (i > 0)
-                    sb.Append ((i % 16) == 0 ? '\n' : ' ');
-
-                sb.Append (data[i].ToString ("X2", CultureInfo.InvariantCulture));
-            }
-
-            return sb.ToString ();
-        }
-
-        // Разбор каноничного текста: только hex-пары (допустима и одиночная цифра — 0x0..0xF),
-        // разделители — любые пробельные символы, переводы строк и ЗАПЯТЫЕ (запятая нужна режиму
-        // `nbte-act edit:<путь>:AA,BB,CC`, где пробел в аргументе adb неудобен).
-        private static bool TryParseHexPairs (string text, out byte[] data, out string error)
-        {
-            data = null;
-            error = null;
-
-            text = text ?? "";
-
-            string[] parts = text.Split (new[] { ' ', '\t', '\r', '\n', '\f', '\v', ',' }, StringSplitOptions.RemoveEmptyEntries);
-            byte[] bytes = new byte[parts.Length];
-
-            for (int i = 0; i < parts.Length; i++) {
-                string part = parts[i];
-
-                if (part.Length == 0 || part.Length > 2) {
-                    error = HexError;
-                    return false;
-                }
-
-                int value = 0;
-
-                for (int k = 0; k < part.Length; k++) {
-                    int digit = HexDigit (part[k]);
-                    if (digit < 0) {
-                        error = HexError + " (bad token: " + part + ")";
-                        return false;
-                    }
-
-                    value = (value << 4) | digit;
-                }
-
-                bytes[i] = (byte) value;
-            }
-
-            data = bytes;
-            return true;
-        }
-
-        private static int HexDigit (char c)
-        {
-            if (c >= '0' && c <= '9')
-                return c - '0';
-
-            if (c >= 'a' && c <= 'f')
-                return c - 'a' + 10;
-
-            if (c >= 'A' && c <= 'F')
-                return c - 'A' + 10;
-
-            return -1;
-        }
+        // Каноничный текст массива и его разбор (бывшие локальные помощники формы) переехали в
+        // чистый слой `NbtHexModel.FormatHex`/`NbtHexModel.TryParseHexPairs`/`NbtHexModel.HexDigit`
+        // (фаза S10a) — здесь вызовов этих помощников больше нет, кроме делегата формы выше.
     }
 }

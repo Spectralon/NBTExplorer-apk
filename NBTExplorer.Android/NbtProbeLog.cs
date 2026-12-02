@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Android.Util;
 using NBTExplorer.Model;
 
@@ -257,6 +258,42 @@ namespace NBTExplorer.Android
         public const string ReplaceAllRx = @"^NBTE-REPLACEALL (\S+) compounds=(\d+) matched=(\d+) deleted=(\d+) added=(\d+) rejected=(\d+) result=(ok|error)(?: error=(\S+))?$";
         public const string ReplSetRx = @"^NBTE-REPLSET (\S+) op=(add|del|clear|delmatch) name=(\S+) tagtype=(\S+) count=(-?\d+) result=(ok|error)(?: error=(\S+))?$";
 
+        // ----- фаза S10a: hex-слой массивных тегов (печататель `Hex`, вызывается делегатом формы) -----
+        //
+        //   NBTE-HEX <nodeName|-> bytes=<N> per=<P> caret=<C> sel=<S> result=ok|cancel|fail
+        //       РОВНО ОДНА строка на завершение формы правки массивного тега (`AndroidFormHost`
+        //       `EditByteArrayHandler`): `ok` — данные приняты, `cancel` — пользователь закрыл
+        //       диалог (Cancel/back/`Abandon()`), `fail` — отказ DTO/валидации (в том числе отказ
+        //       авто-режима `nbte-act`).
+        //   поля:
+        //     `<nodeName>` — ИМЯ узла (НЕ путь; в отличие от остальных строк), из DTO
+        //          `ByteArrayFormData.NodeName`; санитизируется как строки S8/S9 (пробел → `_`,
+        //          перевод строки → `¶`), пустое/null → `-`;
+        //     `bytes=` — длина байтового буфера НА МОМЕНТ ЗАВЕРШЕНИЯ: при `ok` это НОВЫЕ данные,
+        //          при `cancel`/`fail` — исходные (модель не тронута);
+        //     `per=` — `BytesPerElement`, нормализованный правилом обработчика (`<= 0` → 1); у
+        //          отказа «DTO отсутствует» печатается то же значение по умолчанию 1 (иначе поле
+        //          было бы выдуманным);
+        //     `caret=`/`sel=` — позиция каретки и длина выделения на момент закрытия. У ТЕКСТОВОГО
+        //          пути (многострочный EditText, фаза S8) каретки нет вовсе, поэтому печатаются
+        //          честные значения текущего hex-документа: `caret=` = `bytes=` (каретка в конце
+        //          документа — так ставит каретку `HexDocument.ReplaceAll`), `sel=` = 0. В фазе S10b,
+        //          когда формой будет управлять собственный `View`, в эти же поля попадут РЕАЛЬНЫЕ
+        //          каретка и выделение — формат и регэксп при этом НЕ меняются;
+        //     `result=` — исход формы.
+        //   Все числовые поля неположительные по построению печатателя (берутся из `Length`/`Caret`/
+        //   `SelectionLength`), поэтому регэксп — `\d+`; имя узла — `\S+` по той же причине, что у
+        //   строк S8/S9 (значения санитизированы).
+        //   ^NBTE-HEX (\S+) bytes=(\d+) per=(\d+) caret=(\d+) sel=(\d+) result=(ok|cancel|fail)$
+
+        // Эталонный шаблон строки NBTE-HEX (тот же текст, что в комментарии выше).
+        public const string HexPattern = @"^NBTE-HEX (\S+) bytes=(\d+) per=(\d+) caret=(\d+) sel=(\d+) result=(ok|cancel|fail)$";
+
+        // Регэксп ЭТОГО же шаблона: зонд `scripts\verify\s10probe` сверяет перехваченные LogStub
+        // строки ИМ, а не своей копией (ловушка «проверяется копия форматов» — report.md §6).
+        public static readonly Regex HexRx = new Regex (HexPattern, RegexOptions.CultureInvariant);
+
+
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
         public const string ReplOpDel = "del";
@@ -341,6 +378,19 @@ namespace NBTExplorer.Android
                 line += " error=" + Safe (error);
 
             Info (line);
+        }
+
+        // Строка NBTE-HEX — см. форматы фазы S10a выше (у первого поля ИМЯ узла, а не путь).
+        // `caret`/`sel` обязано передавать текущее состояние hex-документа на момент закрытия формы:
+        // у текстового ввода они равны длине документа и нулю (комментарий в блоке форматов выше).
+        public static void Hex (string nodeName, int bytes, int per, int caret, int sel, string result)
+        {
+            Info ("NBTE-HEX " + Safe (Fallback (nodeName, "-"))
+                  + " bytes=" + bytes.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                  + " per=" + per.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                  + " caret=" + caret.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                  + " sel=" + sel.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                  + " result=" + Safe (Fallback (result, "fail")));
         }
 
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.

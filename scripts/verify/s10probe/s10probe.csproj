@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S10a (вне solution; в сборку продукта не входит): чистый hex-слой
+    массивных тегов Android-приложения. Компилирует ПРОИЗВОДЯЩИЕ файлы
+    ..\..\..\NBTExplorer.Android\NbtHexModel.cs и ..\..\..\NBTExplorer.Android\NbtProbeLog.cs
+    напрямую через <Compile Include>, а не копии алгоритмов (ловушка «проверяется копия, а не
+    оригинал» — report.md §6). Ни один из них не имеет зависимостей от Mono.Android: сам факт, что
+    ЭТИ исходники собирает net8.0-консоль, и есть доказательство чистоты hex-слоя. Для
+    `NbtProbeLog.cs` подставлена заглушка `Android.Util.Log` с ПЕРЕХВАТОМ вывода — она линкуется
+    из s8probe (..\s8probe\LogStub.cs), дубликат не создаётся.
+
+    Покрывается: канон и round-trip текстового кодека (0/1/15/16/17/256/4096 байт), ФАКТИЧЕСКОЕ
+    поведение разбора (перенесено из AndroidFormHost один-в-один: `0x12` и `1234` ОТВЕРГАЮТСЯ,
+    одиночный nibble легален, запятая — разделитель), тексты ошибок, валидация кратности размеру
+    элемента (per=1/2/4/8), документ hex-редактора (каретка/выделение/режимы/недождданный разряд/
+    пакетные операции), арифметика строк представления (16 байт в строке), интеграция с моделью на
+    реальной фикстуре level.dat (TAG_Byte_Array через правку HexDocument + запись в файл и
+    перечитывание; TAG_Int_Array/TAG_Short_Array/TAG_Long_Array — побайтовый порядок легаси
+    BitConverter, т.е. little-endian в hex-представлении при big-endian в файле), формат и
+    регэксп новой logcat-строки HEX-формата (печататель `NbtProbeLog.Hex` и `NbtProbeLog.HexRx`),
+    дисциплина исходников (чистота NbtHexModel.cs, переезд
+    кодека из AndroidFormHost.cs, отсутствие PackageReference).
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s10work\…; sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает OK/FAIL по проверке и итог `Проверок: <N>, провалено: <M>` + RESULT: OK / RESULT: FAIL (n);
+    код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s10probe</AssemblyName>
+    <RootNamespace>S10Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtHexModel.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>
