@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using NBTExplorer.Model;
 using Substrate.Nbt;
 
@@ -47,6 +48,42 @@ namespace NBTExplorer.Android
     //   repldel:<имя>                      — `Path` = имя тега замены
     //   replclear                          — очистить множество замен (полей нет)
     //   delmatch:<on|off>                  — флаг «удалять совпавшие теги перед вставкой замен»
+    //
+    // ---------- фаза S11a: подтверждение и «грязность» документа (исполнение — `MainActivity`) ----------
+    //
+    //   confirm:<action>                   — ЯВНЫЙ вызов подтверждения по каноническому токену
+    //                                        действия (`Path`): `openfile|opendir|savefolder|refresh|
+    //                                        close` (таблица и тексты — `NbtConfirmLogic`). Если
+    //                                        документ чистый (`IsModified == false`), подтверждения нет
+    //                                        вовсе — ни диалога, ни строки лога (десктопный гейтинг
+    //                                        `CheckModifications ()`); неизвестный токен — отказ +
+    //                                        `NBTE-FAIL … error=unknown confirm action: …`.
+    //                                        Состояние приложения операция НЕ меняет ни при каком
+    //                                        исходе: это проверка решения, а не действие.
+    //   setmodified:<on|off>[:<nodePath>]  — сделать документ ГРЯЗНЫМ либо ЧИСТЫМ, не трогая запись
+    //                                        на диск.
+    //                                        `on` требует путь узла (`Value`): «грязное» состояние
+    //                                        поднимается обычным путём правки модели — тегу
+    //                                        присваивается ЕГО СОБСТВЕННОЕ текущее значение
+    //                                        (`EditScalarValue` поднимает `IsDataModified` независимо
+    //                                        от того, изменился ли текст: NBTModel\Data\Nodes\
+    //                                        TagDataNode.cs:319-328), то есть байты файла остаются
+    //                                        прежними, а `IsModified` становится `true`.
+    //                                        `off` — сброс флага штатным `DataNode.RefreshNode()`
+    //                                        (перезагрузка узла с диска: Release + восстановление
+    //                                        раскрытия, `NbtFileDataNode.cs:142-149`); записи нет,
+    //                                        но несохранённые изменения теряются — ровно как на
+    //                                        десктопе после подтверждения `Refresh data anyway?`.
+    //   touch:<nodePath>                   — то же, что `setmodified:on:<nodePath>` (тот же механизм:
+    //                                        правка «в себя» через обычный `edit`-путь модели, печать
+    //                                        `NBTE-EDIT … result=ok`), но путь — ВТОРОЕ поле, как у
+    //                                        остальных узловых видов, поэтому узел ищется общим
+    //                                        `FindByPath` с обычным диагнозом `node not found:`.
+    //
+    // Текстовое предзаполнение для `touch:`/`setmodified:on:` даёт `EditValueText` (ниже): ровно то
+    // же, что показывает форма, но для TAG_Float/TAG_Double — инвариантной культурой (наш разбор
+    // инвариантен, report.md §6 S8). Массивные теги и контейнеры НЕ поддерживаются — у них другой
+    // формат поля ввода (hex-пары) и другой путь правки.
     //
     // Поля новых видов: `Path` тримится (в `adb shell` пробелы вокруг ':' — обычное дело), `Value` и
     // `Extra` — НЕТ: у значений тегов и у выражений правил пробелы значимы. Разбор НЕ печатает и НЕ
@@ -135,6 +172,28 @@ namespace NBTExplorer.Android
             "repladd", "repldel", "replclear", "delmatch",
         };
 
+        // ---- фаза S11a: три новых вида (`confirm`, `setmodified`, `touch`) ----
+        //
+        // НОВЫЕ ВИДЫ ОБЪЯВЛЕНЫ ОТДЕЛЬНЫМ СПИСКОМ, а не дописаны прямо в `KnownKinds`, — это
+        // осознанное решение, а не недогляд: `KnownKinds` — ЭТАЛОН, на который опирается
+        // headless-зонд `scripts\verify\s8probe` (`KnownKinds.Length == 18`, обход по всему списку и
+        // сверка `Parse` ↔ whitelist для каждого вида). Условия фазы S11a требуют, чтобы
+        // существующие прогоны НЕ регрессировали (`s8probe` = 299 проверок, `RESULT: OK`), поэтому
+        // эталонный список остаётся равным 18, а новый перечень живёт рядом и входит в общий
+        // whitelist `AllKinds`. Общее число видов `nbte-act` после фазы S11a — 21 = 18 + 3
+        // (пересчёт проверяет `scripts\verify\s11probe`).
+        public static readonly string[] ConfirmKinds = new string[] {
+            "confirm", "setmodified", "touch",
+        };
+
+        // Полный whitelist `nbte-act` фазы S11a: 18 (S8 + S9b-1) + 3 (S11a) = 21 вид.
+        public static readonly string[] AllKinds = new string[] {
+            "edit", "rename", "create", "delete", "copy", "cut", "paste", "save",
+            "ruleset", "search", "searchall", "findnext", "replace", "replaceall",
+            "repladd", "repldel", "replclear", "delmatch",
+            "confirm", "setmodified", "touch",
+        };
+
         public static bool IsKnownKind (string kind)
         {
             if (string.IsNullOrEmpty (kind))
@@ -142,7 +201,25 @@ namespace NBTExplorer.Android
 
             string name = kind.Trim ().ToLowerInvariant ();
 
-            foreach (string known in KnownKinds) {
+            foreach (string known in AllKinds) {
+                if (known == name)
+                    return true;
+            }
+
+            return false;
+        }
+
+        // Вид относится к подсистеме подтверждения фазы S11a. Такие виды НЕ ищут узел общим
+        // `FindByPath` автоматически: у `confirm:` пути нет вовсе, у `setmodified:off` пути нет,
+        // а `touch:` и `setmodified:on:` путь имеют — исполнитель сам решает, где его искать.
+        public static bool IsConfirmKind (string kind)
+        {
+            if (string.IsNullOrEmpty (kind))
+                return false;
+
+            string name = kind.Trim ().ToLowerInvariant ();
+
+            foreach (string known in ConfirmKinds) {
                 if (known == name)
                     return true;
             }
@@ -286,6 +363,31 @@ namespace NBTExplorer.Android
                             action.Path = parts[1].Trim ();
                         break;
 
+                    // ---- фаза S11a: подтверждение, «грязность» документа, правка «в себя» ----
+
+                    case "confirm":
+                        // confirm:<action> — только токен действия (`Path`); значений нет
+                        // (токен нормализует `NbtConfirmLogic.NormalizeAction`, алфавит проверяет
+                        // исполнитель — диагноз печатает он же)
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
+                    case "setmodified":
+                        // setmodified:<on|off>[:<nodePath>] — флаг в `Path`, путь узла (обязателен для
+                        // `on`) — в `Value`; хвост собирается `Rest`, чтобы путь с `:` не ломался
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        if (parts.Length >= 3)
+                            action.Value = Rest (parts, 2).Trim ();
+                        break;
+
+                    case "touch":
+                        // touch:<nodePath> — узловой вид: путь во втором поле, как у `edit:`/`delete:`
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
                     default:
                         break;
                 }
@@ -341,6 +443,69 @@ namespace NBTExplorer.Android
             }
 
             return false;
+        }
+
+        // ---- фаза S11a: предзаполнение для правки «в себя» (`touch:`, `setmodified:on:`) ----
+        //
+        // Возвращает ТЕКСТ, который форма правки показала бы для этого узла, то есть значение,
+        // ПРИСВАИВАТЬ которое назад — всё равно что не менять байты тега, но модель поднимет
+        // `IsDataModified` (правда поднимет: `EditScalarValue` делает это по факту принятого ответа
+        // формы, а не по факту изменения текста — NBTModel\Data\Nodes\TagDataNode.cs:319-328).
+        // Именно так легально достигается «грязный документ без записи на диск»: `IsModified` у
+        // модели — свойство только для чтения (`DataNode.IsModified`, get-only), а `IsDataModified`
+        // — protected, поэтому снаружи его выставить нельзя; единственный честный способ — штатная
+        // правка. Модель при этом НЕ правится.
+        //
+        // ДОСЛОВНОЕ СОВПАДЕНИЕ С ФОРМОЙ: интерактивная форма предзаполняет поле значением
+        // `TagNode.ToString ()` (`AndroidFormHost.TagText`), кроме массивных тегов (те принимают
+        // hex-пары) — для них метод возвращает null, и исполнитель обязан отказать.
+        //
+        // КУЛЬТУРА: TAG_Float/TAG_Double форматируются ИНВАРИАНТНОЙ культурой, потому что разбор
+        // слоя (`NbtEditLogic.TryParseScalar`, `NumberStyles.Float` + `InvariantCulture`, без
+        // AllowThousands) инвариантен: легаси `ToString ()` текущей культурой на ru-RU дал бы `0,5`,
+        // что собственный разбор отвергает (тот же класс ловушки, что и в §6 фазы S8).
+        //
+        // TAG_String: предзаполнение — само значение тега; путь правки строки (`EditStringHandler`)
+        // обрезает ведущие/замыкающие пробелы (перенос десктопной `EditString.cs:38-42`), поэтому
+        // для строки с такими пробелами «правка в себя» их сотрёт — это перенесённое поведение
+        // десктопа, а не дефект слоя (в смоуке на таких тегах `touch:` не используется).
+        public static string EditValueText (DataNode node)
+        {
+            TagDataNode tagNode = node as TagDataNode;
+
+            if (tagNode == null)
+                return null;
+
+            TagNode tag = tagNode.Tag;
+
+            if (tag == null)
+                return null;
+
+            switch (tag.GetTagType ()) {
+                // контейнеры и массивные теги: другой путь правки и другой формат поля ввода
+                case TagType.TAG_COMPOUND:
+                case TagType.TAG_LIST:
+                case TagType.TAG_BYTE_ARRAY:
+                case TagType.TAG_SHORT_ARRAY:
+                case TagType.TAG_INT_ARRAY:
+                case TagType.TAG_LONG_ARRAY:
+                case TagType.TAG_END:
+                    return null;
+
+                case TagType.TAG_FLOAT:
+                    return tag.ToTagFloat ().Data.ToString ("R", CultureInfo.InvariantCulture);
+
+                case TagType.TAG_DOUBLE:
+                    return tag.ToTagDouble ().Data.ToString ("R", CultureInfo.InvariantCulture);
+
+                case TagType.TAG_STRING:
+                    return tag.ToTagString ().Data ?? "";
+
+                default:
+                    // точное совпадение с предзаполнением интерактивной формы
+                    string text = tag.ToString ();
+                    return text ?? "";
+            }
         }
 
         // Поиск узла по `DataNode.NodePath` — ровно в той форме, которую печатают NBTE-SELECT/

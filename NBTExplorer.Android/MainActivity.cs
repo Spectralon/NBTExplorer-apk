@@ -80,10 +80,30 @@ namespace NBTExplorer.Android
     //     `ReplDeleteCore`/`ReplClearCore` — по одной `NBTE-REPLSET op=add|del|clear` на тап, список
     //     переснимается в том же рабочем потоке;
     //   * все диалоги редакторов НЕБЛОКИРУЮЩИЕ (`AlertDialog.Builder` + продолжение в колбэке):
-    //     блокирующие формы `AndroidFormHost` (`PromptText`/`PickTagType`/`Confirm`) показываются
-    //     через `RunOnUiThread` и ждут на `ManualResetEventSlim`, то есть рассчитаны на рабочий поток;
-    //     вызов их с UI-потока взаимно блокирует Looper (report.md §6, «синхронные делегаты модели
-    //     нельзя вызывать с UI-потока»).
+    //     блокирующие формы `AndroidFormHost` (`PromptText`/`PickTagType`/`ConfirmUnsavedChanges`)
+    //     показываются через `RunOnUiThread` и ждут на `ManualResetEventSlim`, то есть рассчитаны на
+    //     рабочий поток; вызов их с UI-потока взаимно блокирует Looper (report.md §6, «синхронные
+    //     делегаты модели нельзя вызывать с UI-потока»).
+    //
+    // ФАЗА S11a (подтверждение действий при НЕСОХРАНЁННЫХ ИЗМЕНЕНИЯХ — паритет с десктопом):
+    //   * решение и канонические тексты — в ЧИСТОМ слое `NbtConfirmLogic` (перенос десктопных
+    //     `ConfirmExit`/`ConfirmAction`/`CheckModifications`, два пробела после `changes.` сохраняются);
+    //     показ окна и авто-ответы — `AndroidFormHost.ConfirmUnsavedChanges`; формат logcat-строки —
+    //     `NbtProbeLog.Confirm`/`ConfirmRx`;
+    //   * подтверждение вставляется во ВСЕ точки, где открытый документ теряется или перезагружается:
+    //     `Files` (браузер), `Up`, тап по каталогу в браузере, `OnBackPressed` (дерево→браузер,
+    //     браузер→родительский каталог, выход из приложения), а также `OpenDocument` — тап по файлу в
+    //     браузере и отладочные `nbte-open`/`nbte-tree` поверх уже открытого документа. Кнопка `Tree`
+    //     подтверждения НЕ требует: она не роняет документ (тот же `_treeRoot`, состояние раскрытия
+    //     живёт в модели), а `Save` — точка сохранения, а не потери;
+    //   * отказ (Cancel / «назад» / тап вне окна / `Abandon()` / `nbte-confirm=deny`) НЕ меняет
+    //     состояние: документ, выбор, панели и дерево остаются как были, `_busy` снимается в том же
+    //     UI-продолжении, активность кнопок возвращается тем же `ApplyActionState`;
+    //   * чистый документ (`DataNode.IsModified == false`) НЕ подтверждается вовсе — диалога и строки
+    //     лога нет, поведение всех предыдущих сценарий (S6…S10) не меняется;
+    //   * скриптовый вход `nbte-act` отвечает автоматически («подтверждаем»; отказ — extra
+    //     `nbte-confirm=deny`), добавлены операции `confirm:<action>`, `setmodified:<on|off>[:<путь>]`
+    //     и `touch:<nodePath>`, поэтому фича проверяется без устройства зондом `s11probe`.
     //
     // Имя Java-класса задано ЯВНО (`Name = "ru.specter.nbtexplorerapk.MainActivity"`), чтобы activity
     // запускалась из `am start -n ru.specter.nbtexplorerapk/ru.specter.nbtexplorerapk.MainActivity`.
@@ -108,6 +128,16 @@ namespace NBTExplorer.Android
         // открытым документом те же операции, что делает панель кнопок, но БЕЗ тапов по диалогам.
         // Синтаксис — `NbtEditScript.Parse`.
         public const string ActionExtra = "nbte-act";
+
+        // Отладочный вход фазы S11a: `am start … --es nbte-confirm deny` — в скриптовом режиме
+        // (`nbte-act`) отвечать на подтверждение при несохранённых изменениях ОТКАЗОМ. Без extra
+        // (или с любым другим значением) авто-ответ — «подтверждаем»: иначе все существующие
+        // скриптовые сценарии S8/S9/S10, где документ после правки грязный, встали бы на подтверждении.
+        // На интерактивный режим extra не влияет — там решение всегда за пользователем диалога.
+        public const string ConfirmExtra = "nbte-confirm";
+
+        // Значение extra `nbte-confirm`, включающее отказ.
+        public const string ConfirmDeny = "deny";
 
         // Глубина автоматического раскрытия для `nbte-tree` (константа — ТЗ фазы S7).
         // Смысл числа 2: раскрываются узлы с глубиной < 2, то есть корень документа (depth = 0) и его
@@ -265,6 +295,17 @@ namespace NBTExplorer.Android
             string treePath = (Intent != null) ? Intent.GetStringExtra (TreePathExtra) : null;
             string actSpec = (Intent != null) ? Intent.GetStringExtra (ActionExtra) : null;
 
+            // ФАЗА S11a: ответ авто-режима на подтверждение при несохранённых изменениях. Читается ДО
+            // любого открытия документа: `nbte-open`/`nbte-tree` поверх уже открытого грязного
+            // документа спрашивает подтверждение ДО перезагрузки, и ответ обязан быть известен к этому
+            // моменту. Отказ включает только `deny`; любое другое значение (в том числе пустое) —
+            // «подтверждаем», то есть поведение прежних скриптовых сценариев не меняется.
+            string confirmToken = (Intent != null) ? Intent.GetStringExtra (ConfirmExtra) : null;
+            bool confirmAllow = !string.Equals ((confirmToken ?? "").Trim (), ConfirmDeny, StringComparison.OrdinalIgnoreCase);
+
+            if (_formHost != null)
+                _formHost.SetConfirmReply (confirmAllow);
+
             // Каталог для показа списка: либо каталог из extra, либо каталог файла из extra,
             // либо стартовый каталог браузера. `nbte-tree` приоритетнее, если заданы оба extra.
             string hint = !string.IsNullOrEmpty (treePath) ? treePath : openPath;
@@ -336,18 +377,39 @@ namespace NBTExplorer.Android
         public override void OnBackPressed ()
         {
             if (_treeMode) {
-                ShowBrowser ();
+                // ФАЗА S11a (ветка «дерево → браузер»): подтверждение по тому же канону, что у кнопки
+                // `Files` — из браузера открывают другой файл. Отказ = остаться в дереве.
+                ConfirmThenProceed ("confirm back to browser", NbtConfirmLogic.ActionOpenFile, delegate {
+                    ShowBrowser ();
+                });
                 return;
             }
 
             string parent = ParentDirectory (_currentDir);
             if (parent != null) {
-                ClearDocument ();
-                Navigate (parent);
-                SetSummary (BuildSummaryText ());
+                // ФАЗА S11a (ветка «браузер → родительский каталог»): тот же класс потери документа,
+                // что у `Up` и у тапа по каталогу (`Open new folder anyway?`). Отказ = остаться в
+                // текущем каталоге; документ и дерево (если оно было) не трогаются.
+                ConfirmThenProceed ("confirm parent dir", NbtConfirmLogic.ActionOpenDir, delegate {
+                    ClearDocument ();
+                    Navigate (parent);
+                    SetSummary (BuildSummaryText ());
+                });
                 return;
             }
 
+            // ФАЗА S11a (ветка «выход из приложения»): десктопный `ConfirmExit ()`
+            // (`NBTExplorer\Windows\MainForm.cs:317-325`, вызов — `MainForm.cs:621` в `MainForm_Closing`),
+            // канон `You currently have unsaved changes.  Close anyway?`. Отказ = НЕ закрывать
+            // activity: приложение остаётся на том же экране, `_busy` при этом снят.
+            ConfirmThenProceed ("confirm exit", NbtConfirmLogic.ActionClose, delegate { FinishExit (); });
+        }
+
+        // Базовая реализация «назад» (закрытие activity), вынесенная методом: обращаться к `base` из
+        // анонимного делегата нельзя, а подтверждение — асинхронное (рабочий поток + гейт), поэтому
+        // продолжение обязано быть обычным вызовом метода этого класса.
+        private void FinishExit ()
+        {
             base.OnBackPressed ();
         }
 
@@ -379,12 +441,22 @@ namespace NBTExplorer.Android
 
             _filesButton = new Button (this);
             _filesButton.Text = "Files";
-            _filesButton.Click += delegate { ShowBrowser (); };
+            // ФАЗА S11a: переход в браузер файлов — точка, из которой открывают ДРУГОЙ файл, поэтому
+            // он подтверждается по десктопному образцу `Open new file anyway?` (`MainForm.cs:162`).
+            // При отказе не меняется ничего: дерево, документ, выбор и панели остаются как были
+            // (пользователь вправе остаться в дереве, раз он отказался менять вид на браузер).
+            _filesButton.Click += delegate {
+                ConfirmThenProceed ("confirm files", NbtConfirmLogic.ActionOpenFile, delegate { ShowBrowser (); });
+            };
             nav.AddView (_filesButton);
 
             _treeButton = new Button (this);
             _treeButton.Text = "Tree";
             _treeButton.Enabled = false;
+            // ФАЗА S11a: подтверждения ЗДЕСЬ НЕТ намеренно: `Tree` не роняет и не перезагружает
+            // документ — показывается тот же `_treeRoot` (состояние раскрытия живёт в модели, report.md
+            // §3), то есть ни один несохранённый тег не теряется. Требование «Tree-переключение, если
+            // оно роняет документ» на этой реализации ложно по построению.
             _treeButton.Click += delegate { ShowDocumentTree (); };
             nav.AddView (_treeButton);
 
@@ -582,12 +654,20 @@ namespace NBTExplorer.Android
                 return;
 
             if (entry.IsDirectory) {
-                ClearDocument ();
-                Navigate (entry.Path);
-                SetSummary (BuildSummaryText ());
+                // ФАЗА S11a: вход в другой каталог роняет открытый документ → десктопный канон
+                // `Open new folder anyway?` (`MainForm.cs:181`). Отказ = остаться в текущем каталоге
+                // с тем же документом и деревом.
+                string dir = entry.Path;
+                ConfirmThenProceed ("confirm folder", NbtConfirmLogic.ActionOpenDir, delegate {
+                    ClearDocument ();
+                    Navigate (dir);
+                    SetSummary (BuildSummaryText ());
+                });
                 return;
             }
 
+            // ФАЗА S11a: подтверждение «открыть новый файл» / «перезагрузить этот файл» живёт внутри
+            // `OpenDocument` — оно обязано выполниться ДО обращения к модели, в том же рабочем потоке.
             OpenDocument (entry.Path, 0, null);
         }
 
@@ -642,10 +722,15 @@ namespace NBTExplorer.Android
             if (parent == null)
                 return;
 
-            // Документ относится к прежнему каталогу — уходя в родительский, дерево сбрасываем.
-            ClearDocument ();
-            Navigate (parent);
-            SetSummary (BuildSummaryText ());
+            // ФАЗА S11a: родительский каталог роняет открытый документ → тот же десктопный канон,
+            // что у входа в каталог (`Open new folder anyway?`, `MainForm.cs:181`). Отказ = никуда не
+            // идти: текущий каталог, документ и дерево остаются как были.
+            ConfirmThenProceed ("confirm up", NbtConfirmLogic.ActionOpenDir, delegate {
+                // Документ относится к прежнему каталогу — уходя в родительский, дерево сбрасываем.
+                ClearDocument ();
+                Navigate (parent);
+                SetSummary (BuildSummaryText ());
+            });
         }
 
         // Переход в каталог: перечисление + обновление списка и подписи пути.
@@ -697,20 +782,76 @@ namespace NBTExplorer.Android
         // выполняются в ОДНОМ рабочем потоке — это и требование «никаких операций модели на
         // UI-потоке», и гарантия порядка `NBTE-OPEN → NBTE-TREE → NBTE-EDIT …` в логе.
         // `actions == null` — обычный интерактивный путь.
+        //
+        // ФАЗА S11a: если уже открыт ГРЯЗНЫЙ документ, открытие другого (или перезагрузка этого же
+        // файла) сначала подтверждается — строка подтверждения печатается ДО `NBTE-OPEN`, а при отказе
+        // открытие вообще не начинается (прежний документ, выбор и курсор поиска остаются как были).
+        // В скриптовом режиме (`actions != null`) подтверждение отвечает само: авто-ответ
+        // «подтверждаем», отказ — extra `nbte-confirm=deny`.
         private void OpenDocument (string path, int autoExpandDepth, List<NbtEditScript.EditAction> actions)
         {
             if (!BeginBusy ("open " + path))
                 return;
 
             // фаза S9b: новый документ = новый набор объектов модели, поэтому старый обход поиска
-            // аннулируется ЗДЕСЬ (на UI-потоке трогаются только ссылки-поля, модель не читается).
+            // аннулируется ДО открытия (на UI-потоке трогаются только ссылки-поля, модель не читается).
             // Снимок выбора нужен, чтобы рабочий поток не обращался к `_selected` (UI-поле).
+            // ФАЗА S11a: сам сброс перенесён в рабочий поток ПОСЛЕ подтверждения — при отказе
+            // состояние не должно меняться вовсе (курсор поиска обязан пережить отказ).
             DataNode selection = _selected;
-            ResetSearchRuntime ();
+            ScriptScope scope = CaptureScope ();
+
+            // ФАЗА S11a: снимок «что теряется/перезагружается» ДО подтверждения. Читаются поля и
+            // флаг модели без IO (тот же приём, что индикатор `* unsaved changes` в `StatusLine`).
+            // Токен подтверждения различает десктопные случаи: ДРУГОЙ файл — `openfile`
+            // (`Open new file anyway?`), ТОТ ЖЕ файл — `refresh` (`Refresh data anyway?`,
+            // `NodeTreeController.cs:407`, то есть перезагрузка узла с диска с потерей правок).
+            DataNode losingDoc = DocumentNode ();
+            string losingPath = DocumentProbePath (losingDoc);
+            bool losingModified = IsDocumentModified (losingDoc);
+            string confirmAction = SameDocumentPath (losingPath, path)
+                ? NbtConfirmLogic.ActionRefresh
+                : NbtConfirmLogic.ActionOpenFile;
+            bool scripted = (actions != null && actions.Count > 0);
 
             Task.Run (delegate {
                 DocumentOpenResult result = null;
                 string note = null;
+
+                // ФАЗА S11a: подтверждение выполняется ДО всякой работы с моделью — именно открытие
+                // другого файла (или перезагрузка этого) теряет несохранённые изменения. Рабочий поток
+                // тот же, что и для всех блокирующих форм (§6 фазы S8). В скриптовом режиме ответ
+                // автоматический: «подтверждаем» либо отказ при extra `nbte-confirm=deny`.
+                if (NbtConfirmLogic.ShouldConfirm (losingModified, confirmAction)) {
+                    if (scripted && _formHost != null)
+                        _formHost.SetAutoReply (new AndroidFormHost.AutoReply ());
+
+                    bool allowed = ConfirmLoseCore (losingDoc, losingPath, confirmAction, losingModified);
+
+                    if (scripted && _formHost != null)
+                        _formHost.ClearAutoReply ();
+
+                    if (!allowed) {
+                        note = scripted
+                            ? "nbte-act: перезагрузка открытого документа отклонена (nbte-confirm=deny)"
+                            : NbtConfirmLogic.CancelledNote (confirmAction);
+
+                        // активность кнопок возвращается тем же расчётом, что и после любой операции:
+                        // `BeginBusy` их гасил, а отказ не обязан ничего пересчитывать в модели
+                        ActionState declined = CaptureActionState (selection, losingDoc, scope, _searchRules);
+                        _rulesSummaryCache = declined.RulesSummary;
+
+                        RunOnUiThread (delegate {
+                            EndBusy ();
+                            ApplyActionState (declined);
+                            _statusNote = note;
+                            SetSummary (BuildSummaryText ());
+                        });
+                        return;
+                    }
+                }
+
+                ResetSearchRuntime ();
 
                 try {
                     result = NbtDocumentOpener.Open (path);
@@ -964,6 +1105,328 @@ namespace NBTExplorer.Android
             // обращении к модели).
             _canSearchDocument = false;
             HideSearchPanel ();
+        }
+
+        // ============================================================
+        //  ФАЗА S11a: подтверждение действий при НЕСОХРАНЁННЫХ ИЗМЕНЕНИЯХ
+        // ============================================================
+        //
+        // Перенос десктопной подсистемы: `NBTExplorer\Windows\MainForm.cs:317-343`
+        // (`ConfirmExit`/`ConfirmAction` + обработчик события `ConfirmAction` модели),
+        // `NBTExplorer\Controllers\NodeTreeController.cs:176-190` (событие и `!e.Cancel`),
+        // `:407` (`Refresh data anyway?`), `:779` (`CheckModifications ()`).
+        //
+        // Разделение слоёв: решение и канонические тексты — ЧИСТЫЙ `NbtConfirmLogic` (его проверяет
+        // `scripts\verify\s11probe`); окно и авто-ответы — `AndroidFormHost.ConfirmUnsavedChanges`;
+        // формат и печать logcat-строки — `NbtProbeLog.Confirm`/`ConfirmRx`. Строку печатает ОДНА
+        // точка — `ConfirmLoseCore`, поэтому «ровно одна строка на каждое подтверждение» следует из
+        // структуры кода, а не из соглашения (и каждая точка вставки вызывает именно её).
+        //
+        // ПОТОКИ. Блокирующий диалог публикуется на UI-поток, а ждёт его рабочий (`Gate` +
+        // `ManualResetEventSlim`), поэтому каркас `ConfirmThenProceed` повторяет `RunModelAction`:
+        // снимок полей на UI → `Task.Run` (решение + печать) → `RunOnUiThread` (исход). Вызывать
+        // подтверждение прямо из обработчика клика нельзя: `RunOnUiThread` выполнил бы сборку окна
+        // синхронно, а ожидание остановило бы Looper (§6 «Pitfalls фазы S8»).
+        //
+        // ЧИСТЫЙ ДОКУМЕНТ НЕ ПОДТВЕРЖДАЕТСЯ ВООБЩЕ (`ShouldConfirm` переносит гейтинг
+        // `CheckModifications ()`): `proceed ()` выполняется синхронно, ни диалога, ни строки лога
+        // нет — поэтому сценарии фаз S6…S10 ведут себя ровно как раньше.
+        //
+        // ОТКАЗ (Cancel / «назад» / тап вне окна / `Abandon ()` из `OnDestroy` / авто-ответ `deny`):
+        // состояние не меняется — документ, выбор, панели и дерево остаются как были; `_busy` снимается
+        // в том же UI-продолжении (залипание исключено: `EndBusy ()` вызывается ДО `ApplyActionState`,
+        // иначе `ApplySearchActionState` посчитал бы кнопки как «поток занят»), активность кнопок
+        // возвращается тем же `ApplyActionState`, что и после любой операции.
+
+        // Каркас: подтвердить действие, теряющее/перезагружающее документ, и если разрешено —
+        // выполнить `proceed ()` на UI-потоке. `what` — подпись для статуса (`running: …`).
+        private void ConfirmThenProceed (string what, string action, Action proceed)
+        {
+            DataNode doc = DocumentNode ();
+            string docPath = DocumentProbePath (doc);
+            bool modified = IsDocumentModified (doc);
+
+            // подтверждение не требуется (чистый документ либо неизвестный токен) — прежний путь без
+            // рабочего потока, без диалога и без строки лога
+            if (!NbtConfirmLogic.ShouldConfirm (modified, action)) {
+                proceed ();
+                return;
+            }
+
+            if (_formHost == null) {
+                NbtProbeLog.Failure (docPath, "confirm: form host is not ready");
+                _statusNote = NbtConfirmLogic.CancelledNote (action);
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            if (!BeginBusy (what))
+                return;
+
+            ScriptScope scope = CaptureScope ();
+            DataNode target = doc;
+
+            Task.Run (delegate {
+                bool accepted;
+
+                try {
+                    accepted = ConfirmLoseCore (target, docPath, action, modified);
+                } catch (Exception e) {
+                    // исключение рабочего потока не имеет права оставить `_busy` взведённым
+                    NbtProbeLog.Failure (docPath, "confirm: " + e.GetType ().Name + ": " + e.Message);
+                    accepted = false;
+                }
+
+                // снимок возможностей — тем же рабочим потоком, что и у `RunModelAction`: он нужен
+                // только для отказа, чтобы вернуть кнопкам реальную активность
+                ActionState state = new ActionState ();
+                try {
+                    state = CaptureActionState (scope.Selection, target, scope, _searchRules);
+                } catch (Exception e) {
+                    NbtProbeLog.Failure (docPath, "confirm inspect: " + e.GetType ().Name + ": " + e.Message);
+                }
+
+                _rulesSummaryCache = state.RulesSummary;
+
+                bool allowed = accepted;
+                ActionState captured = state;
+
+                RunOnUiThread (delegate {
+                    EndBusy ();
+
+                    if (allowed) {
+                        _statusNote = NbtConfirmLogic.ConfirmedNote (action);
+                        proceed ();
+                        SetSummary (BuildSummaryText ());
+                    } else {
+                        ApplyActionState (captured);
+                        _statusNote = NbtConfirmLogic.CancelledNote (action);
+                        SetSummary (BuildSummaryText ());
+                    }
+                });
+            });
+        }
+
+        // ЕДИНАЯ точка решения и печати строки подтверждения (формат — в `NbtProbeLog.cs`).
+        // Вызывается ТОЛЬКО из рабочего потока. Возврат: true = действие разрешено.
+        //
+        // `docPath` и `modified` передаются СНЯТЫМИ ДО действия: после перезагрузки файла и флаг, и
+        // путь были бы уже другими, а строка обязана описывать документ, который под угрозой.
+        private bool ConfirmLoseCore (DataNode doc, string docPath, string action, bool modified)
+        {
+            if (!NbtConfirmLogic.RequiresConfirm (action)) {
+                // неизвестный токен: диалога с придуманным текстом показывать нельзя, а logcat-строка
+                // с таким `action=` не разбирается эталонным регэкспом → безопасный отказ + диагноз
+                NbtProbeLog.Failure (docPath, NbtConfirmLogic.UnknownActionError (action));
+                return false;
+            }
+
+            bool accepted = (_formHost != null) && _formHost.ConfirmUnsavedChanges (action);
+
+            NbtProbeLog.Confirm (docPath, action, modified, accepted);
+
+            return accepted;
+        }
+
+        // «Несущественные» чтения модели: `IsModified` — чистое свойство без IO (тот же приём, что
+        // индикатор `* unsaved changes` в `StatusLine`), поэтому вызов допустим и с UI-потока.
+        private static bool IsDocumentModified (DataNode doc)
+        {
+            try {
+                return (doc != null) && doc.IsModified;
+            } catch (Exception) {
+                return false;
+            }
+        }
+
+        // Первое поле строки подтверждения: АБСОЛЮТНЫЙ путь файла, как у `NBTE-SAVE`. У открытого
+        // документа это `DocumentOpenResult.FilePath` (путь из `nbte-open`/тапа), резерв — путь узла.
+        private string DocumentProbePath (DataNode doc)
+        {
+            if (_document != null && !string.IsNullOrEmpty (_document.FilePath))
+                return _document.FilePath;
+
+            return (doc != null) ? doc.NodePath : null;
+        }
+
+        // Совпадает ли открываемый путь с уже открытым документом (→ токен `refresh`, а не `openfile`).
+        // Сравнение порядковое: файловая система гостя чувствительна к регистру, «такой же файл» —
+        // это ровно тот же путь, а не похожий.
+        private static bool SameDocumentPath (string current, string opening)
+        {
+            if (string.IsNullOrEmpty (current) || string.IsNullOrEmpty (opening))
+                return false;
+
+            return string.Equals (current.Trim (), opening.Trim (), StringComparison.Ordinal);
+        }
+
+        // ---- скриптовый вход `nbte-act`: операции фазы S11a (проверяются без устройства) ----
+
+        // Вид фазы S11a БЕЗ узлового поиска: `confirm:<action>` (пути нет вовсе) и
+        // `setmodified:<on|off>[:<путь>]` (путь нужен только для `on`, и он лежит в `Value`).
+        // `touch:<nodePath>` — обычный узловой вид: он ищется общим `FindByPath` со своим диагнозом.
+        private static bool IsConfirmKind (string kind)
+        {
+            switch (kind) {
+                case "confirm":
+                case "setmodified":
+                    return true;
+            }
+
+            return false;
+        }
+
+        // `confirm:<action>` — явный вызов подтверждения по каноническому токену действия: ровно одна
+        // строка подтверждения и НИКАКОГО изменения состояния (ни при `ok`, ни при `cancel`): операция
+        // проверяет решение, а не выполняет действие. Диалог не показывается — ответ авто-режима.
+        private ActionOutcome ConfirmAskCore (ScriptScope scope, string token)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string action = NbtConfirmLogic.NormalizeAction (token);
+
+            outcome.Rebuild = false;
+
+            if (!NbtConfirmLogic.RequiresConfirm (action)) {
+                NbtProbeLog.Failure ("nbte-act confirm", NbtConfirmLogic.UnknownActionError (token));
+                outcome.Failed = true;
+                outcome.Note = "confirm refused: " + NbtConfirmLogic.UnknownActionError (token);
+                return outcome;
+            }
+
+            DataNode doc = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+            string docPath = (scope != null && !string.IsNullOrEmpty (scope.DocPath))
+                ? scope.DocPath
+                : DocumentProbePath (doc);
+
+            bool modified = IsDocumentModified (doc);
+
+            if (!NbtConfirmLogic.ShouldConfirm (modified, action)) {
+                // чистый документ: подтверждения нет вовсе — ни окна, ни строки (десктопный гейтинг
+                // `CheckModifications ()`); отсутствие строки в смоуке — и есть проверка гейтинга
+                outcome.Note = "confirm: " + action + " — подтверждения нет (несохранённых изменений нет)";
+                return outcome;
+            }
+
+            if (_formHost == null) {
+                NbtProbeLog.Failure (docPath, "confirm: form host is not ready");
+                outcome.Failed = true;
+                outcome.Note = "confirm refused: form host is not ready";
+                return outcome;
+            }
+
+            _formHost.SetAutoReply (new AndroidFormHost.AutoReply ());
+
+            bool accepted = ConfirmLoseCore (doc, docPath, action, modified);
+
+            outcome.Note = "confirm: " + action + (accepted ? " → ok" : " → cancel");
+            return outcome;
+        }
+
+        // `setmodified:<on|off>[:<nodePath>]` — перевод документа в «грязное»/«чистое» состояние БЕЗ
+        // записи на диск. Модель не правится: `IsModified` — только для чтения, `IsDataModified` —
+        // protected, поэтому «легально» флаг меняется только штатными операциями модели:
+        //   `on`  — правка модели со значением = текущее значение тега (см. `TouchNodeCore`);
+        //   `off` — `DataNode.RefreshNode ()`: Release + восстановление раскрытия, то есть
+        //           перечитывание с диска (флаг сбрасывается, несохранённые изменения теряются — ровно
+        //           то по смыслу, что подтверждённый десктопный `Refresh data anyway?`).
+        private ActionOutcome SetModifiedCore (ScriptScope scope, string flag, string nodePath)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string token = (flag ?? "").Trim ().ToLowerInvariant ();
+
+            DataNode doc = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+
+            if (token == "on") {
+                if (string.IsNullOrEmpty (nodePath)) {
+                    NbtProbeLog.Failure ("nbte-act setmodified", "node path required: setmodified:on:<nodePath>");
+                    outcome.Failed = true;
+                    outcome.Rebuild = false;
+                    outcome.Note = "setmodified on: не задан путь узла";
+                    return outcome;
+                }
+
+                DataNode node = FindNodeByPath (doc, nodePath);
+
+                if (node == null) {
+                    NbtProbeLog.Failure ("nbte-act setmodified", ErrorNodeNotFound + (nodePath ?? "-"));
+                    outcome.Failed = true;
+                    outcome.Rebuild = false;
+                    outcome.Note = "setmodified on: " + ErrorNodeNotFound + (nodePath ?? "-");
+                    return outcome;
+                }
+
+                return TouchNodeCore (node);
+            }
+
+            if (token == "off") {
+                outcome.Rebuild = false;
+
+                if (doc == null) {
+                    NbtProbeLog.Failure ("nbte-act setmodified", "no open document");
+                    outcome.Failed = true;
+                    outcome.Note = "setmodified off: нет открытого документа";
+                    return outcome;
+                }
+
+                if (!doc.CanRefreshNode) {
+                    NbtProbeLog.Failure ("nbte-act setmodified", "document cannot be refreshed");
+                    outcome.Failed = true;
+                    outcome.Note = "setmodified off: документ не перезагружается";
+                    return outcome;
+                }
+
+                try {
+                    doc.RefreshNode ();
+                } catch (Exception e) {
+                    NbtProbeLog.Failure ("nbte-act setmodified", e.GetType ().Name + ": " + e.Message);
+                    outcome.Failed = true;
+                    outcome.Note = "setmodified off: FAILED " + e.GetType ().Name;
+                    return outcome;
+                }
+
+                // дерево перечитано с диска: плоский список обязан пересобраться (у скриптового прогона
+                // это делает `FinishOpen`, при интерактивном вызове — `RebuildTree`)
+                outcome.Rebuild = true;
+                outcome.Note = "setmodified off: IsModified=" + (IsDocumentModified (doc) ? "true" : "false");
+                return outcome;
+            }
+
+            NbtProbeLog.Failure ("nbte-act setmodified", ErrorBadFlag);
+            outcome.Failed = true;
+            outcome.Rebuild = false;
+            outcome.Note = "setmodified: " + ErrorBadFlag;
+
+            return outcome;
+        }
+
+        // `touch:<nodePath>` — «правка в себя»: ТЕ ЖЕ ядро и ТЕ ЖЕ тексты, что у кнопки `Edit` и у
+        // `edit:`, но значением присваивается текущее значение тега. Байты не меняются (кроме легаси-
+        // обрезки пробелов у TAG_String — перенос `EditString.cs:38-42`), а `EditScalarValue` поднимает
+        // `IsDataModified` по факту принятого ответа формы (`NBTModel\Data\Nodes\TagDataNode.cs:319-328`),
+        // поэтому документ становится грязным без всякой записи на диск.
+        //
+        // ОГРАНИЧЕНИЕ (фиксация фактического поведения, а не «починка»): скалярные теги, чьё
+        // предзаполнение собственный разбор не принимает, дают обычный отказ — прежде всего TAG_Byte со
+        // значением ≥ 128: десктопный парсер `sbyte.Parse` (`NbtEditLogic.cs:78`) такой текст не читает,
+        // то есть на устройстве `touch:` по байту 200 провалится ровно так же, как ручная правка этого
+        // же тега. Для смоука берут `Difficulty` (TAG_Byte = 2) или TAG_Int.
+        private ActionOutcome TouchNodeCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string text = NbtEditScript.EditValueText (node);
+
+            if (text == null) {
+                NbtProbeLog.Failure ("nbte-act touch " + NodePathOf (node),
+                                     "touch supports scalar tags only (compound/list/arrays are not editable this way)");
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = "touch refused (not a scalar tag): " + NodePathOf (node);
+                return outcome;
+            }
+
+            _formHost.SetAutoReply (new AndroidFormHost.AutoReply { Text = text });
+
+            return EditNodeCore (node);
         }
 
         // ============================================================
@@ -3939,6 +4402,17 @@ namespace NBTExplorer.Android
                 return !search.Failed;
             }
 
+            // ФАЗА S11a: `confirm:` и `setmodified:` — ядра своего домена, они НЕ ищут узел общим
+            // путём: у `confirm:` второе поле — токен действия, у `setmodified:off` пути нет вовсе.
+            // `touch:` — обычный узловой вид, он ищется ниже тем же `FindByPath`, что и `edit:`.
+            if (IsConfirmKind (action.Kind)) {
+                ActionOutcome asked = (action.Kind == "confirm")
+                    ? ConfirmAskCore (scope, action.Path)
+                    : SetModifiedCore (scope, action.Path, action.Value);
+
+                return !asked.Failed;
+            }
+
             DataNode node = FindNodeByPath (root, action.Path);
 
             if (node == null) {
@@ -3996,6 +4470,13 @@ namespace NBTExplorer.Android
                 case "paste":
                     _formHost.SetAutoReply (new AndroidFormHost.AutoReply ());
                     outcome = PasteNodeCore (node);
+                    break;
+
+                case "touch":
+                    // фаза S11a: «правка в себя» — то же ядро `EditNodeCore`, значение берётся из
+                    // самого узла (`NbtEditScript.EditValueText`), поэтому байты тега не меняются,
+                    // а `IsModified` поднимается (записи на диск нет: `save:` в скрипте не было)
+                    outcome = TouchNodeCore (node);
                     break;
 
                 default:

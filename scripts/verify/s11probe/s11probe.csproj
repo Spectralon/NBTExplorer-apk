@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S11a (вне solution; в сборку продукта не входит): подтверждение действий при
+    НЕСОХРАНЁННЫХ ИЗМЕНЕНИЯХ открытого документа — перенос десктопной подсистемы
+    `ConfirmExit`/`ConfirmAction`/`CheckModifications` на Android-слой.
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
+    алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs  — ЧИСТЫЙ слой решения и канонических текстов
+                                                         (новая фаза; проверяется целиком);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs      — печататель и эталонные регэкспы всех
+                                                         logcat-форматов (новый Confirm/ConfirmRx);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs    — разбор `nbte-act`: новые виды `confirm:`,
+                                                         `setmodified:`, `touch:` + предзаполнение
+                                                         `EditValueText` для правки «в себя»;
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs     — настоящий парсер скалярных значений: он же
+                                                         принимает текст, который даёт `EditValueText`
+                                                         (иначе «_touch поднимает IsModified_» было бы
+                                                         проверкой копии, а не кода приложения).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники собирает
+    net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся), поэтому
+    формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается: канонические сообщения и заголовок десктопа (посимвольно, включая ДВА пробела после
+    `changes.`, и сверкой с исходниками десктопа `MainForm.cs:317-343` и `NodeTreeController.cs:407`);
+    таблица действий `openfile|opendir|savefolder|refresh|close` и безопасное поведение на неизвестном
+    токене; предикат `ShouldConfirm` (чистый документ — подтверждения нет вовсе); формат и регэксп
+    `NBTE-CONFIRM` (обе ветки `modified=`, `result=ok|cancel`, санитайз пути, строгость: лишнее поле,
+    неизвестный `action=`, неизвестный `result=`, чужой префикс — отказ; чужие регэкспы эту строку не
+    принимают); «несохранённые изменения» = настоящий `DataNode.IsModified` на реальной фикстуре
+    (чистый → грязный штатной правкой модели → снова чистый через `RefreshNode()`); механизм
+    `touch:`/`setmodified:on:` — байты копии файла НЕ меняются, а флаг поднимается (записи нет);
+    whitelist `nbte-act` (18 + 3 = 21) и разбор новых видов; смоук-последовательности без устройства
+    (позитив `allow` и негатив `nbte-confirm=deny`); дисциплина исходников (литерал формата только в
+    `NbtProbeLog.cs`, чистота `NbtConfirmLogic.cs`, восемь точек вставки и ОДНА точка печати в
+    `MainActivity.cs`, окно без `SetItems` и без печати в `AndroidFormHost.cs`), csproj без пакетов и
+    эталонные sha256 `NBTModel.dll` (Release/Debug) — доказательство, что модель не тронута.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s11work\run-*; sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с дефисами по
+    бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` / `RESULT: FAIL (n)`; код возврата =
+    число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s11probe</AssemblyName>
+    <RootNamespace>S11Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

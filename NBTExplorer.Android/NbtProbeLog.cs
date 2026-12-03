@@ -30,6 +30,11 @@ namespace NBTExplorer.Android
     //       maxDepth = максимальная глубина строки (корень документа = 0); -1 если список пуст.
     //       `<docPath>` — путь файла-документа, тот же, что в NBTE-OPEN.
     //
+    // Новая строка фазы S11a (подтверждение действия при несохранённых изменениях) — добавлена
+    // БЕЗ изменения перечисленных выше форматов; её печататель и эталонный регэксп — ниже, в
+    // блоке «фаза S11a»:
+    //   NBTE-CONFIRM <docPath> action=<openfile|opendir|savefolder|refresh|close> modified=<true|false> result=ok|cancel
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -296,6 +301,50 @@ namespace NBTExplorer.Android
         // строки ИМ, а не своей копией (ловушка «проверяется копия форматов» — report.md §6).
         public static readonly Regex HexRx = new Regex (HexPattern, RegexOptions.CultureInvariant);
 
+        // ----- фаза S11a: подтверждение действия при несохранённых изменениях -----
+        //
+        //   NBTE-CONFIRM <docPath> action=<openfile|opendir|savefolder|refresh|close> modified=<true|false> result=ok|cancel
+        //       РОВНО ОДНА строка на КАЖДОЕ подтверждение (не на попытку: если документ чистый,
+        //       подтверджения нет вовсе и строки тоже нет — десктопный гейтинг `CheckModifications ()`,
+        //       `NBTExplorer\Windows\MainForm.cs:319/329/339`).
+        //   поля:
+        //     `<docPath>` — АБСОЛЮТНЫЙ ПУТЬ ФАЙЛА открытого документа, тот же, что у `NBTE-SAVE`/
+        //          `NBTE-OPEN`/`NBTE-TREE` (НЕ путь узла, как у строк S9). Это путь ДОКУМЕНТА, КОТОРЫЙ
+        //          ТЕРЯЕТСЯ или ПЕРЕЗАГРУЖАЕТСЯ: снимается ДО выполнения действия, поэтому при отказе
+        //          строка всё равно называет правильный файл. Санитизируется как строки S8/S9/S10
+        //          (пробел → `_`, перевод строки → `¶`), пустое/null → `-`;
+        //     `action=` — канонический токен действия из таблицы `NbtConfirmLogic` (перенос десктопных
+        //          точек вызова): `openfile` (открыть/перейти к выбору нового файла, выход дерева в
+        //          браузер), `opendir` (смена каталога: `Up`, тап по каталогу, «назад» на родительский
+        //          каталог), `savefolder` (десктопный «Open Minecraft save folder» — на Android точки
+        //          вызова нет, токен сохранён для паритета и проверяется скриптовым входом),
+        //          `refresh` (перезагрузка УЖЕ ОТКРЫТОГО файла — десктопный `Refresh data anyway?`,
+        //          `NodeTreeController.cs:407`), `close` (выход из приложения);
+        //     `modified=` — значение `DataNode.IsModified` узла документа, СНЯТОЕ ДО подтверждения
+        //          (тот же признак, что у индикатора `* unsaved changes` и у `wasmodified=` в
+        //          `NBTE-SAVE`). В приложении строка печатается только когда подтверждение реально
+        //          запрошено, поэтому на устройстве здесь `true`; `false` — легальное значение
+        //          формата (печататель поддерживает оба), зонд сверяет обе ветки;
+        //     `result=` — исход подтверждения: `ok` = пользователь нажал OK (или авто-ответ `allow`
+        //          в скриптовом режиме), `cancel` = Cancel/аппаратная «назад»/outside-tap/`Abandon()`
+        //          из `OnDestroy`/авто-ответ `nbte-confirm=deny`. При `cancel` состояние приложения НЕ
+        //          меняется: документ, выбор, панели и дерево остаются как были.
+        //   Стиль санитизации — S8/S9/S10 (все значения без пробелов), поэтому поля разбираются как
+        //   `\S+`, а алфавиты `action=`/`result=` — строгими перечислениями: лишнее поле, неизвестный
+        //   `action=` или неизвестный `result=` собственный регэксп ОТВЕРГАЕТ (строка с таким
+        //   значением напечатать нечего: вызывающая сторона обязана отказать и пойти в `NBTE-FAIL`).
+        //     ^NBTE-CONFIRM (\S+) action=(openfile|opendir|savefolder|refresh|close) modified=(true|false) result=(ok|cancel)$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в настоящем
+        // файле; в `MainActivity.cs` / `AndroidFormHost.cs` — только вызовы печатателя (проверяет
+        // зонд `scripts\verify\s11probe`).
+
+        // Эталонный шаблон строки подтверждения (тот же текст, что в комментарии выше).
+        public const string ConfirmPattern = @"^NBTE-CONFIRM (\S+) action=(openfile|opendir|savefolder|refresh|close) modified=(true|false) result=(ok|cancel)$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука.
+        public static readonly Regex ConfirmRx = new Regex (ConfirmPattern, RegexOptions.CultureInvariant);
+
 
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
@@ -395,6 +444,23 @@ namespace NBTExplorer.Android
                   + " caret=" + caret.ToString (System.Globalization.CultureInfo.InvariantCulture)
                   + " sel=" + sel.ToString (System.Globalization.CultureInfo.InvariantCulture)
                   + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        // Строка подтверждения фазы S11a — см. форматы выше (первое поле — путь ФАЙЛА, как у
+        // NBTE-SAVE). Печатается РОВНО ОДИН раз на каждое подтверждение; вызов — из `MainActivity`
+        // (единая точка печати `ConfirmLoseCore`/`ConfirmAskCore`), поэтому «одна строка на
+        // подтверждение» обеспечивается структурой кода, а не соглашением.
+        //
+        // `action` обязан быть каноническим токеном из `NbtConfirmLogic` (`ConfirmRx` другой не
+        // примет): неизвестный токен — это отказ вызывающей стороны и строка `NBTE-FAIL`, а не
+        // строка подтверждения. `modified` снимается ДО действия (иначе после перезагрузки открытого
+        // файла флаг был бы уже другим), `accepted` — исход диалога либо авто-ответа.
+        public static void Confirm (string docPath, string action, bool modified, bool accepted)
+        {
+            Info ("NBTE-CONFIRM " + Safe (Fallback (docPath, "-"))
+                  + " action=" + Safe (Fallback (action, "-"))
+                  + " modified=" + (modified ? "true" : "false")
+                  + " result=" + (accepted ? "ok" : "cancel"));
         }
 
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.

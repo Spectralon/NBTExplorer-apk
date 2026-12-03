@@ -143,6 +143,28 @@ namespace NBTExplorer.Android
             get { return _auto != null; }
         }
 
+        // ---- фаза S11a: авто-ответ на ПОДТВЕРЖДЕНИЕ действия при несохранённых изменениях ----
+        //
+        // Отдельное поле рядом с `SetAutoReply`/`ClearAutoReply`, а НЕ поле внутри `AutoReply`:
+        // `AutoReply` создаётся заново под каждую операцию скриптового входа (`edit:`, `create:`…),
+        // а ответ на подтверждение задаётся ОДНИМ отладочным extra на весь запуск
+        // (`nbte-confirm=deny`) и обязан переживать все операции прогона. Значение по умолчанию —
+        // «подтверждаем»: иначе все существующие скриптовые сценарии (S8/S9/S10), где документ после
+        // правки грязный, встали бы на диалоге подтверждения.
+        //
+        // `ClearAutoReply ()` это поле НЕ сбрасывает: оно принадлежит запуску activity, а не одной
+        // операции (сброс делает `Register ()`, который вызывается в `OnCreate` каждого экземпляра).
+        private bool _confirmAllow = true;
+
+        public bool ConfirmAllow {
+            get { return _confirmAllow; }
+        }
+
+        public void SetConfirmReply (bool allow)
+        {
+            _confirmAllow = allow;
+        }
+
         public void SetAutoReply (AutoReply reply)
         {
             _auto = reply;
@@ -175,6 +197,10 @@ namespace NBTExplorer.Android
         // и новый экземпляр activity сразу назначает свой хост (старый бы затёр его при Unregister).
         public void Register ()
         {
+            // фаза S11a: новый экземпляр activity начинает с «подтверждаем» (extra `nbte-confirm=deny`
+            // будет прочитан вызывающей стороной СРАЗУ после Register и переставит флаг, если задан).
+            _confirmAllow = true;
+
             FormRegistry.EditString = EditStringHandler;
             FormRegistry.RenameTag = RenameTagHandler;
             FormRegistry.EditTagScalar = EditTagScalarHandler;
@@ -1078,6 +1104,75 @@ namespace NBTExplorer.Android
             });
 
             LastOutcome = savedOutcome;
+        }
+
+        // ============================================================
+        //  ФАЗА S11a: подтверждение действия при НЕСОХРАНЁННЫХ ИЗМЕНЕНИЯХ
+        // ============================================================
+        //
+        // Десктопный оригинал — `NBTExplorer\Windows\MainForm.cs:317-343`: `ConfirmExit ()`,
+        // `ConfirmAction (string)` и обработчик события `ConfirmAction` модели показывают окно с
+        // заголовком `Unsaved Changes`, текстом «You currently have unsaved changes.  <сообщение
+        // действия>» (ДВА пробела после точки — часть канона) и кнопками OK/Cancel; исход, отличный
+        // от OK, = отказ. Тексты и заголовок берёт чистый слой `NbtConfirmLogic` (его сверяет зонд
+        // `scripts\verify\s11probe` с десктопными строками), здесь — только показ.
+        //
+        // МАШИНЕРИЯ — та же, что у всех форм этого класса: `Gate` + `RunOnUiThread` + ожидание на
+        // `ManualResetEventSlim`, guard `IsOnUiThread ()` (иначе Looper взаимно заблокируется),
+        // `Abandon ()` из `MainActivity.OnDestroy` снимает ожидание как отказ. Значит метод обязан
+        // вызываться из РАБОЧЕГО ПОТОКА (каркас `RunModelAction`/`ConfirmThenProceed` в MainActivity),
+        // а не из обработчика клика.
+        //
+        // `SetItems` здесь НЕТ: с `SetMessage` фреймворковый AlertDialog подавляет показ списка
+        // (§6 «Pitfalls фазы S9»), а нужны ровно две кнопки ряда. Подписи — существующие константы
+        // `ButtonOk`/`ButtonCancel`, поэтому `Resources/values/strings.xml` не менялся (контракт
+        // смока по подписям кнопок здесь фреймворковый: `text="OK"`/`text="Cancel"` из кнопки ряда).
+        //
+        // АВТО-РЕЖИМ (`_auto != null`, скриптовый вход `nbte-act`): диалог НЕ показывается, ответ по
+        // умолчанию «подтверждаем» — иначе все существующие скриптовые сценарии S8/S9/S10, где после
+        // правки документ грязный, встали бы на подтверждении. Отказ включается отдельным extra
+        // `nbte-confirm=deny` (`SetConfirmReply (false)`, хранится здесь же, рядом с `SetAutoReply`).
+        //
+        // ПЕЧАТИ ЗДЕСЬ НЕТ: строку лога печатает вызывающая сторона (`NbtProbeLog.Confirm` из
+        // MainActivity), чтобы «ровно одна строка на подтверждение» обеспечивалась ОДНОЙ точкой.
+        // Возврат: true = действие разрешено (OK / allow), false = отказ (Cancel, «назад», тап вне
+        // окна, `Abandon ()`, `nbte-confirm=deny`, неизвестный токен, окно не показалось).
+        public bool ConfirmUnsavedChanges (string action)
+        {
+            string message = NbtConfirmLogic.ConfirmMessage (action);
+
+            if (message == null) {
+                // НЕИЗВЕСТНОЕ ДЕЙСТВИЕ: диалог с придуманным текстом показан быть не может, а
+                // logcat-строка с таким `action=` не разбирается регэкспом формата. Решение —
+                // безопасный отказ (документ остаётся на месте), диагноз — в `LastFormError`.
+                LastOutcome = "fail";
+                LastFormError = NbtConfirmLogic.UnknownActionError (action);
+                return false;
+            }
+
+            if (_auto != null) {
+                LastOutcome = _confirmAllow ? "ok" : "cancel";
+                return _confirmAllow;
+            }
+
+            Gate g = new Gate ();
+            g.Title = NbtConfirmLogic.UnsavedTitle;
+            g.Message = message;
+
+            int outcome = RunDialog (g, delegate {
+                AlertDialog.Builder builder = new AlertDialog.Builder (_owner);
+                builder.SetTitle (g.Title);
+                builder.SetMessage (g.Message);
+                builder.SetNegativeButton (ButtonCancel, delegate { Cancel (g); });
+                builder.SetPositiveButton (ButtonOk, delegate { Accept (g, null, null); });
+                builder.SetOnCancelListener (new CancelWatcher (g));
+                builder.SetOnDismissListener (new DismissWatcher (g));
+                return builder;
+            });
+
+            // outcome == -1 — окно вообще не показалось (activity мертва либо вызов пришёл с
+            // UI-потока): тот же безопасный исход, что у остальных форм, — отказ, состояние не меняется
+            return outcome == 1;
         }
 
         private EditText NewEdit (string initial, InputTypes inputType)
