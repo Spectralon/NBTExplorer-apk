@@ -1815,11 +1815,12 @@ namespace S10Probe
             Check (hostText.Contains ("AllowFormRetry ()"), "повторный показ формы через AllowFormRetry сохранён");
             Check (hostText.Contains ("data.Data = parsed"), "присваивание data.Data сохранено (модель мутирует DTO на месте)");
             Check (hostText.Contains ("doc.SetCaret (doc.Length)"),
-                   "обработчик позиционирует документ в конец — на всех ветках caret= == bytes=, sel= == 0");
+                   "ТЕКСТОВЫЙ путь (авто-режим `nbte-act`) позиционирует документ в конец: на его ветках caret= == bytes=, sel= == 0");
             Check (hostText.Contains ("doc.ReplaceAll (parsed)"),
-                   "принятые данные идут через HexDocument.ReplaceAll (тот же документ, что и для лога)");
-            EqI (CountOccurrences (hostText, "LogHexForm ("), 7,
-                 "обёртка HEX-печати: одно определение + шесть вызовов (DTO null, data.Data null, cancel, отказ разбора, отказ кратности, ok)");
+                   "принятые данные ТЕКСТОВОГО пути идут через HexDocument.ReplaceAll (тот же документ, что и для лога)");
+            EqI (CountOccurrences (hostText, "LogHexForm ("), 10,
+                 "обёртка HEX-печати: одно определение + девять вызовов (DTO null, data.Data null; интерактив: "
+                 + "отказ показа / отмена / ok; текстовый путь: cancel / отказ разбора / отказ кратности / ok)");
 
             // (5) csproj: никаких пакетов
             string androidCsproj = File.ReadAllText (csproj);
@@ -1895,6 +1896,868 @@ namespace S10Probe
         }
 
         // ------------------------------------------------------------------
+        //  16. Интерактивный путь (фаза S10b): статус диалога и РЕАЛЬНЫЕ caret=/sel= в HEX-строке
+        // ------------------------------------------------------------------
+
+        private static void StatusAndRealCaretChecks ()
+        {
+            Console.WriteLine ("--- 16. контракт статуса hex-диалога и реальные caret=/sel= в HEX-строке (S10b) ---");
+
+            Log.Clear ();
+
+            // ---- формат статусной строки (его же сверяет координатор в uiautomator dump) ----
+            NbtHexModel.HexDocument d0 = new NbtHexModel.HexDocument ();
+            EqS (NbtHexModel.FormatStatus (d0), "len=0 per=1 caret=0 row=0 col=0 sel=0 mode=ins",
+                 "пустой документ: ЭТАЛОН статусной строки");
+
+            NbtHexModel.HexDocument nullDoc = null;
+            EqS (NbtHexModel.FormatStatus (nullDoc), "len=0 per=1 caret=0 row=0 col=0 sel=0 mode=ins",
+                 "null-документ печатается как пустой (статус не имеет права быть пустым)");
+
+            NbtHexModel.HexDocument d8 = new NbtHexModel.HexDocument (B (0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01, 0x02), 1);
+            EqS (NbtHexModel.FormatStatus (d8), "len=8 per=1 caret=0 row=0 col=0 sel=0 mode=ins",
+                 "8 байт, каретка 0: каретка в начале НЕ сдвигается сама по себе");
+
+            d8.SetCaret (3);
+            EqS (NbtHexModel.FormatStatus (d8), "len=8 per=1 caret=3 row=0 col=3 sel=0 mode=ins", "каретка 3 → row=0 col=3");
+
+            d8.SelectAll ();
+            EqS (NbtHexModel.FormatStatus (d8), "len=8 per=1 caret=8 row=0 col=8 sel=8 mode=ins",
+                 "SelectAll: каретка в конце, sel = длина, строка та же (8 байт - одна строка)");
+
+            d8.Overwrite = true;
+            EqS (NbtHexModel.FormatStatus (d8), "len=8 per=1 caret=8 row=0 col=8 sel=8 mode=ovr", "режим overwrite → mode=ovr");
+
+            d8.Overwrite = false;
+            EqS (NbtHexModel.FormatStatus (d8), "len=8 per=1 caret=8 row=0 col=8 sel=8 mode=ins", "обратное переключение → mode=ins");
+
+            EqS (NbtHexModel.StatusModeInsert, "ins", "токен режима insert (смоук-контракт)");
+            EqS (NbtHexModel.StatusModeOverwrite, "ovr", "токен режима overwrite (смоук-контракт)");
+
+            NbtHexModel.HexDocument d300 = new NbtHexModel.HexDocument (Build (300), 4);
+            d300.SetCaret (299);
+            EqS (NbtHexModel.FormatStatus (d300), "len=300 per=4 caret=299 row=18 col=11 sel=0 mode=ins",
+                 "300 байт per=4: каретка 299 → строка 18, колонка 11 (арифметика 16-байтовых строк)");
+
+            d300.SetSelection (290, 300);
+            EqS (NbtHexModel.FormatStatus (d300), "len=300 per=4 caret=300 row=18 col=12 sel=10 mode=ins",
+                 "выделение 290..300: каретка на конце выделения, sel=10");
+
+            d300.SetSelection (300, 290);
+            EqS (NbtHexModel.FormatStatus (d300), "len=300 per=4 caret=290 row=18 col=2 sel=10 mode=ins",
+                 "выделение обратно (anchor > caret): sel тот же, каретка на левом конце");
+
+            string status = NbtHexModel.FormatStatus (d300);
+            EqI (CountChar (status, ' '), 6, "в статусной строке ровно 6 разделительных пробелов (семь полей)");
+            EqI (CountChar (status, '\n'), 0, "статусная строка без переводов строки (одноline TextView)");
+            Check (!status.Contains ("  "), "между полями статусной строки ровно ОДИН пробел");
+            Check (!status.Contains (","), "числа статусной строки без разделителей разрядов");
+            Check (status.StartsWith ("len=", StringComparison.Ordinal), "статус начинается с поля len=");
+            Check (status.Contains (" per=") && status.Contains (" caret=") && status.Contains (" row=")
+                   && status.Contains (" col=") && status.Contains (" sel=") && status.Contains (" mode="),
+                   "состав полей статуса: len/per/caret/row/col/sel/mode");
+
+            // статус и геометрия согласованы: row/col == строка/колонка сетки для той же каретки
+            bool statusMatchesGrid = true;
+            int[] probeLens = new int[] { 0, 1, 15, 16, 17, 31, 32, 100, 300 };
+            foreach (int len in probeLens) {
+                NbtHexModel.HexDocument x = new NbtHexModel.HexDocument (Build (len), 1);
+
+                for (int caret = 0; caret <= len; caret += 7) {
+                    x.SetCaret (caret);
+                    string s = NbtHexModel.FormatStatus (x);
+                    string want = "len=" + Num (len) + " per=1 caret=" + Num (caret)
+                                  + " row=" + Num (x.CaretRow) + " col=" + Num (x.CaretColumn) + " sel=0 mode=ins";
+
+                    if (s != want)
+                        statusMatchesGrid = false;
+                }
+            }
+            Check (statusMatchesGrid, "row=/col= статуса совпадают с CaretRow/CaretColumn на длинах 0..300 (каретка по шагу 7)");
+
+            // ---- интерактивный путь: HEX-строка несёт РЕАЛЬНЫЕ каретку и выделение ----
+            // ровно так, как делает LogHexForm в AndroidFormHost: тот же документ, те же поля
+            NbtHexModel.HexDocument inter = new NbtHexModel.HexDocument (B (0x10, 0x20, 0x30, 0x40, 0x50, 0x60), 1);
+            inter.SetCaret (2);
+            inter.TypingNibble ('A');
+            inter.TypingNibble ('B');
+            EqI (inter.Length, 7, "интерактивная вставка непарного байта: длина 6 -> 7");
+            EqI (inter.Caret, 3, "интерактивная вставка сдвигает каретку за вставленным байтом (вставка в позицию 2)");
+            BytesEq (inter.ToArray (), new int[] { 0x10, 0x20, 0xAB, 0x30, 0x40, 0x50, 0x60 }, "байты после вставки каретки");
+
+            string okLine = Logged (delegate {
+                NbtProbeLog.Hex ("probeHex", inter.Length, inter.BytesPerElement, inter.Caret, inter.SelectionLength, "ok");
+            });
+            EqS (okLine, "NBTE-HEX probeHex bytes=7 per=1 caret=3 sel=0 result=ok",
+                 "при ok печатаются РЕАЛЬНЫЕ caret=/sel= из документа (каретка в середине, а не в конце)");
+            RxOk (okLine, NbtProbeLog.HexRx, "строка интерактивного ok разбирается HexRx");
+            Check (okLine.Contains ("caret=3") && !okLine.Contains ("caret=7"),
+                   "интерактивный ok БОЛЬШЕ не обязан печатать caret == bytes");
+
+            inter.SetSelection (1, 6);
+            string cancelLine = Logged (delegate {
+                NbtProbeLog.Hex ("probeHex", inter.Length, inter.BytesPerElement, inter.Caret, inter.SelectionLength, "cancel");
+            });
+            EqS (cancelLine, "NBTE-HEX probeHex bytes=7 per=1 caret=6 sel=5 result=cancel",
+                 "при cancel печатается выделение таким, каким его оставил пользователь");
+            RxOk (cancelLine, NbtProbeLog.HexRx, "строка отмены с ненулевым sel разбирается HexRx");
+            EqI (inter.Length, 7, "отмена НЕ меняет буфер (правки до OK не применяются к модели)");
+
+            inter.SetByte (0, 0xFF);
+            string failLine = Logged (delegate {
+                NbtProbeLog.Hex ("probeHex", inter.Length, inter.BytesPerElement, inter.Caret, inter.SelectionLength, "fail");
+            });
+            EqI (CountChar (failLine, ' '), 6, "HEX-строка по-прежнему из семи полей (формат не менялся)");
+            RxOk (failLine, NbtProbeLog.HexRx, "строка отказа разбирается HexRx");
+
+            // ТЕКСТОВЫЙ путь (авто-режим) остаётся «длина и ноль»: SetCaret(Length) + ReplaceAll
+            NbtHexModel.HexDocument text = new NbtHexModel.HexDocument (B (0x10, 0x20, 0x30), 1);
+            text.SetCaret (text.Length);
+            byte[] parsed;
+            string perr;
+            Check (NbtHexModel.TryParseHexPairs ("AA BB CC DD", out parsed, out perr), "текстовый путь: разбор 4 байт");
+            text.ReplaceAll (parsed);
+
+            string textLine = Logged (delegate {
+                NbtProbeLog.Hex ("probeHex", text.Length, text.BytesPerElement, text.Caret, text.SelectionLength, "ok");
+            });
+            EqS (textLine, "NBTE-HEX probeHex bytes=4 per=1 caret=4 sel=0 result=ok",
+                 "ТЕКСТОВЫЙ путь авто-режима: caret= == bytes=, sel= == 0 (прежний контракт S10a сохранён)");
+            RxOk (textLine, NbtProbeLog.HexRx, "строка текстового пути разбирается HexRx");
+
+            // ровно одна строка на завершение: эмит из LogHexForm даёт один прирост счётчика
+            int beforeLines = Log.Count;
+            NbtProbeLog.Hex ("probeHex", text.Length, text.BytesPerElement, text.Caret, text.SelectionLength, "ok");
+            EqI (Log.Count - beforeLines, 1, "LogHexForm-эмит = РОВНО ОДНА строка HEX-лога");
+
+            Console.WriteLine ();
+        }
+
+        // ------------------------------------------------------------------
+        //  17. Метрики представления HexLayout (фаза S10b): прямоугольники, хит-тест, прокрутка
+        // ------------------------------------------------------------------
+
+        // Эталонная конфигурация сетки (все явные ожидания секции посчитаны по ней):
+        //   CellW=10, CellH=20, OffsetW=64, AsciiW=160, Padding=4, ViewW=400, ViewH=204
+        //   HexLeft = 4+64 = 68;  HexRight = 68 + 16*10 = 228;  AsciiLeft = 228+4 = 232
+        //   AsciiRight = 232+160 = 392;  VisibleRows = (204 - 2*4) / 20 = 9
+        private const int LCw = 10;
+        private const int LCh = 20;
+        private const int LOff = 64;
+        private const int LAscii = 160;
+        private const int LPad = 4;
+        private const int LViewW = 400;
+        private const int LViewH = 204;
+
+        private static NbtHexModel.HexLayout Lay (int byteLength)
+        {
+            return new NbtHexModel.HexLayout (LCw, LCh, LOff, LAscii, LPad, LViewW, LViewH, byteLength);
+        }
+
+        private static NbtHexModel.HexLayout Lay (int byteLength, int viewH)
+        {
+            return new NbtHexModel.HexLayout (LCw, LCh, LOff, LAscii, LPad, LViewW, viewH, byteLength);
+        }
+
+        private static NbtHexModel.HexLayout Lay (int byteLength, int viewH, int topRow)
+        {
+            return new NbtHexModel.HexLayout (LCw, LCh, LOff, LAscii, LPad, LViewW, viewH, byteLength, topRow);
+        }
+
+        private static void LayoutChecks ()
+        {
+            Console.WriteLine ("--- 17. метрики сетки HexLayout: прямоугольники ячеек, хит-тест касания, прокрутка окна ---");
+
+            NbtHexModel.HexLayout a = Lay (300);
+
+            // ---- константы, параметры и нормализация ----
+            EqI (NbtHexModel.HexLayout.BytesPerRow, 16, "HexLayout.BytesPerRow = 16 (та же константа, что у кодека)");
+            EqI (NbtHexModel.HexLayout.BytesPerRow, NbtHexModel.BytesPerRow, "BytesPerRow кодека и слоя представления совпадают");
+            EqI (a.CellW, LCw, "CellW после нормализации");
+            EqI (a.CellH, LCh, "CellH после нормализации");
+            EqI (a.OffsetW, LOff, "OffsetW (колонка смещений)");
+            EqI (a.AsciiW, LAscii, "AsciiW (ширина ASCII-колонки)");
+            EqI (a.Padding, LPad, "Padding");
+            EqI (a.ViewW, LViewW, "ViewW");
+            EqI (a.ViewH, LViewH, "ViewH");
+            EqI (a.ByteLength, 300, "ByteLength передан как длина документа");
+            EqI (a.TopRow, 0, "TopRow по умолчанию = 0");
+            EqI (a.VisibleRows, 9, "VisibleRows = (204 - 2*4) / 20 = 9");
+            EqI (a.TotalRows, 19, "TotalRows(300 байт) = 19");
+            EqI (a.ContentHeight, 380, "ContentHeight = 19 * 20 = 380 (без отступов)");
+            EqI (a.MaxTopRow, 10, "MaxTopRow = 19 - 9 = 10");
+            EqI (a.ContentTop, 4, "ContentTop = Padding");
+            EqI (a.HexLeft, 68, "HexLeft = Padding + OffsetW");
+            EqI (a.HexRight, 228, "HexRight = HexLeft + 16*CellW");
+            EqI (a.AsciiLeft, 232, "AsciiLeft = HexRight + Padding (зазор = Padding)");
+            EqI (a.AsciiRight, 392, "AsciiRight = AsciiLeft + AsciiW");
+            EqI (a.AsciiCellW, 10, "AsciiCellW = AsciiW / 16 = 10");
+
+            NbtHexModel.HexLayout bad = new NbtHexModel.HexLayout (0, 0, -5, -7, -3, -1, -1, -9);
+            EqI (bad.CellW, 1, "нормализация: CellW 0 -> 1 (деления на ноль нигде нет)");
+            EqI (bad.CellH, 1, "нормализация: CellH 0 -> 1");
+            EqI (bad.OffsetW, 0, "нормализация: отрицательный OffsetW -> 0");
+            EqI (bad.AsciiW, 0, "нормализация: отрицательный AsciiW -> 0");
+            EqI (bad.Padding, 0, "нормализация: отрицательный Padding -> 0");
+            EqI (bad.ViewW, 0, "нормализация: отрицательный ViewW -> 0");
+            EqI (bad.ViewH, 0, "нормализация: отрицательный ViewH -> 0");
+            EqI (bad.ByteLength, 0, "нормализация: отрицательная длина -> 0");
+            EqI (bad.VisibleRows, 0, "ViewH = 0 => VisibleRows = 0");
+            EqI (bad.TotalRows, 0, "пустая сетка: TotalRows = 0");
+            EqI (bad.ContentHeight, 0, "пустая сетка: ContentHeight = 0");
+            EqI (bad.MaxTopRow, 0, "пустая сетка: MaxTopRow = 0");
+            EqI (bad.TopRow, 0, "пустая сетка: TopRow = 0");
+
+            // ---- строки и колонки ----
+            EqI (a.RowTop (0), 4, "RowTop(0) = Padding");
+            EqI (a.RowTop (1), 24, "RowTop(1) = 24 (строки идут без зазоров)");
+            EqI (a.RowTop (2), 44, "RowTop(2) = 44");
+            EqI (a.RowTop (8), 164, "RowTop(8) = 164 (последняя видимая строка окна)");
+            EqI (a.RowTop (9), 184, "RowTop(9) = 184 (первая невидимая строка)");
+            EqI (a.RowTop (18), 364, "RowTop(18) = 364 (последняя строка 300 байт)");
+            EqI (a.RowBottom (0), 24, "RowBottom(0) = RowTop(0) + CellH");
+            EqI (a.RowBottom (18), 384, "RowBottom(18) = 384 = ContentHeight + Padding");
+            EqI (a.CellLeft (0), 68, "CellLeft(0) = HexLeft");
+            EqI (a.CellLeft (1), 78, "CellLeft(1) = HexLeft + CellW");
+            EqI (a.CellLeft (15), 218, "CellLeft(15)");
+            EqI (a.CellLeft (16), 228, "CellLeft(16) = HexRight (16-й колонки нет, но граница ровно там)");
+            EqI (a.AsciiCellLeft (0), 232, "AsciiCellLeft(0) = AsciiLeft");
+            EqI (a.AsciiCellLeft (15), 382, "AsciiCellLeft(15)");
+            EqI (a.AsciiCellLeft (16), 392, "AsciiCellLeft(16) = AsciiRight");
+
+            // прокрутка: строки выше TopRow уходят в отрицательную область (и не рисуются)
+            NbtHexModel.HexLayout m = Lay (300, LViewH, 10);
+            EqI (m.TopRow, 10, "TopRow через конструктор");
+            EqI (m.RowTop (10), 4, "после прокрутки строка 10 прижимается к ContentTop");
+            EqI (m.RowTop (9), -16, "строка выше окна: RowTop(9) = -16 (не рисуется)");
+            EqI (m.RowTop (18), 164, "строка 18 после прокрутки — на дне окна");
+            EqI (m.CellRect (160).Top, 4, "CellRect(160) после прокрутки — в начале окна");
+            EqI (m.CellRect (299).Top, 164, "CellRect(299) после прокрутки — внизу окна");
+
+            // ---- прямоугольники ячеек ----
+            NbtHexModel.RectI r0 = a.CellRect (0);
+            EqI (r0.Left, 68, "CellRect(0).Left");
+            EqI (r0.Top, 4, "CellRect(0).Top");
+            EqI (r0.Right, 78, "CellRect(0).Right = Left + CellW");
+            EqI (r0.Bottom, 24, "CellRect(0).Bottom = Top + CellH");
+            EqI (r0.Width, LCw, "CellRect(0).Width = CellW");
+            EqI (r0.Height, LCh, "CellRect(0).Height = CellH");
+
+            NbtHexModel.RectI r1 = a.CellRect (1);
+            EqI (r1.Left, 78, "CellRect(1).Left");
+            EqI (r1.Top, 4, "CellRect(1).Top (та же строка)");
+
+            NbtHexModel.RectI r15 = a.CellRect (15);
+            EqI (r15.Left, 218, "CellRect(15).Left (конец hex-области строки 0)");
+            EqI (r15.Right, 228, "CellRect(15).Right = HexRight");
+
+            NbtHexModel.RectI r16 = a.CellRect (16);
+            EqI (r16.Left, 68, "CellRect(16).Left = начало новой строки");
+            EqI (r16.Top, 24, "CellRect(16).Top = RowTop(1)");
+
+            NbtHexModel.RectI r17 = a.CellRect (17);
+            EqI (r17.Left, 78, "CellRect(17).Left");
+            EqI (r17.Top, 24, "CellRect(17).Top");
+
+            NbtHexModel.RectI r255 = a.CellRect (255);
+            EqI (r255.Left, 218, "CellRect(255).Left (строка 15, колонка 15)");
+            EqI (r255.Top, 304, "CellRect(255).Top = RowTop(15) = 304");
+            EqI (r255.Right, 228, "CellRect(255).Right");
+            EqI (r255.Bottom, 324, "CellRect(255).Bottom");
+
+            NbtHexModel.RectI r299 = a.CellRect (299);
+            EqI (r299.Left, 178, "CellRect(299).Left (последний байт: колонка 11)");
+            EqI (r299.Top, 364, "CellRect(299).Top = RowTop(18)");
+
+            NbtHexModel.RectI rneg = a.CellRect (-1);
+            EqI (rneg.Left, 0, "CellRect(-1) — пустой прямоугольник: Left");
+            EqI (rneg.Top, 0, "CellRect(-1) — пустой прямоугольник: Top");
+            EqI (rneg.Right, 0, "CellRect(-1) — пустой прямоугольник: Right");
+            EqI (rneg.Bottom, 0, "CellRect(-1) — пустой прямоугольник: Bottom");
+            EqI (rneg.Width, 0, "CellRect(-1) шириной 0 (отрисовка обязана пропустить)");
+            EqI (rneg.Height, 0, "CellRect(-1) высотой 0");
+
+            NbtHexModel.RectI o0 = a.OffsetRect (0);
+            EqI (o0.Left, 4, "OffsetRect(0).Left = Padding");
+            EqI (o0.Top, 4, "OffsetRect(0).Top = RowTop(0)");
+            EqI (o0.Right, 68, "OffsetRect(0).Right = Padding + OffsetW");
+            EqI (o0.Bottom, 24, "OffsetRect(0).Bottom");
+            EqI (o0.Width, LOff, "OffsetRect(0).Width = OffsetW");
+
+            NbtHexModel.RectI o2 = a.OffsetRect (2);
+            EqI (o2.Top, 44, "OffsetRect(2).Top = RowTop(2)");
+            EqI (o2.Bottom, 64, "OffsetRect(2).Bottom");
+
+            NbtHexModel.RectI x0 = a.AsciiRect (0);
+            EqI (x0.Left, 232, "AsciiRect(0).Left = AsciiLeft");
+            EqI (x0.Top, 4, "AsciiRect(0).Top = RowTop(0)");
+            EqI (x0.Right, 392, "AsciiRect(0).Right = AsciiRight");
+            EqI (x0.Bottom, 24, "AsciiRect(0).Bottom");
+            EqI (x0.Width, LAscii, "AsciiRect(0).Width = AsciiW");
+
+            NbtHexModel.RectI x1 = a.AsciiRect (1);
+            EqI (x1.Top, 24, "AsciiRect(1).Top = RowTop(1)");
+
+            // Contains — те же полуоткрытые границы, что у хит-теста
+            EqB (r0.Contains (68, 4), true, "RectI.Contains: левый верхний угол ячейки внутри");
+            EqB (r0.Contains (77, 23), true, "RectI.Contains: (Right-1, Bottom-1) внутри");
+            EqB (r0.Contains (78, 24), false, "RectI.Contains: (Right, Bottom) СНАРУЖИ (полуоткрытый интервал)");
+            EqB (r0.Contains (67, 4), false, "RectI.Contains: точка слева от ячейки снаружи");
+            EqB (rneg.Contains (0, 0), false, "RectI.Contains: пустой прямоугольник не содержит ничего");
+
+            // ---- хит-тест ByteIndexAt: позитивы ----
+            EqI (a.ByteIndexAt (68, 4), 0, "ByteIndexAt: левый верхний угол первой ячейки -> 0");
+            EqI (a.ByteIndexAt (77, 23), 0, "ByteIndexAt: правый нижний угол первой ячейки -> 0");
+            EqI (a.ByteIndexAt (78, 4), 1, "ByteIndexAt: граница колонки относится к ПРАВОЙ ячейке -> 1");
+            EqI (a.ByteIndexAt (68, 24), 16, "ByteIndexAt: граница строки относится к НИЖНЕЙ строке -> 16");
+            EqI (a.ByteIndexAt (218, 4), 15, "ByteIndexAt: последняя ячейка строки 0 -> 15");
+            EqI (a.ByteIndexAt (227, 23), 15, "ByteIndexAt: (227,23) -> 15");
+            EqI (a.ByteIndexAt (138, 84), 71, "ByteIndexAt: (138,84) -> строка 4, колонка 7 = 71");
+            EqI (a.ByteIndexAt (68, 164), 128, "ByteIndexAt: (68,164) -> 128 (строка 8)");
+            EqI (a.ByteIndexAt (227, 164), 143, "ByteIndexAt: низ последней видимой строки -> 143 = 8*16+15");
+
+            // ---- хит-тест ByteIndexAt: НЕГАТИВЫ (значения фиксированы ЯВНО) ----
+            EqI (a.ByteIndexAt (4, 4), -1, "мимо: левый край колонки смещений -> -1");
+            EqI (a.ByteIndexAt (67, 4), -1, "мимо: правый край колонки смещений (HexLeft-1) -> -1");
+            EqI (a.ByteIndexAt (63, 44), -1, "мимо: середина колонки смещений строки 2 -> -1");
+            EqI (a.ByteIndexAt (3, 4), -1, "мимо: левый внешний отступ -> -1");
+            EqI (a.ByteIndexAt (228, 4), -1, "мимо: зазор между hex и ASCII (HexRight) -> -1");
+            EqI (a.ByteIndexAt (231, 4), -1, "мимо: зазор перед ASCII (AsciiLeft-1) -> -1");
+            EqI (a.ByteIndexAt (232, 4), -1, "мимо: ASCII-колонка (её левый край) -> -1");
+            EqI (a.ByteIndexAt (300, 44), -1, "мимо: середина ASCII-колонки -> -1");
+            EqI (a.ByteIndexAt (391, 23), -1, "мимо: правый нижний угол ASCII-колонки -> -1");
+            EqI (a.ByteIndexAt (392, 4), -1, "мимо: AsciiRight -> -1");
+            EqI (a.ByteIndexAt (500, 4), -1, "мимо: правее ASCII -> -1");
+            EqI (a.ByteIndexAt (68, 3), -1, "мимо: точка ВЫШЕ контента (над Padding) -> -1");
+            EqI (a.ByteIndexAt (68, 0), -1, "мимо: верхняя граница вью -> -1");
+            EqI (a.ByteIndexAt (68, 184), -1, "мимо: НИЖЕ окна просмотра (TopRow+VisibleRows) -> -1");
+            EqI (a.ByteIndexAt (68, 203), -1, "мимо: последний пиксель окна просмотра -> -1");
+            EqI (a.ByteIndexAt (68, 204), -1, "мимо: за нижней границей вью -> -1");
+            EqI (a.ByteIndexAt (-1, -1), -1, "мимо: отрицательные координаты -> -1");
+            EqI (a.ByteIndexAt (0, 0), -1, "мимо: левый верхний угол вью -> -1");
+
+            // «ниже последней строки контента»: окно больше контента
+            NbtHexModel.HexLayout d3 = Lay (3);
+            EqI (d3.TotalRows, 1, "сетка 3 байт: TotalRows = 1");
+            EqI (d3.MaxTopRow, 0, "сетка 3 байт: MaxTopRow = 0 (окно в 9 строк больше контента)");
+            EqI (d3.ByteIndexAt (68, 4), 0, "сетка 3 байт: (68,4) -> 0");
+            EqI (d3.ByteIndexAt (88, 4), 2, "сетка 3 байт: (88,4) -> 2 (последний байт)");
+            EqI (d3.ByteIndexAt (98, 4), -1, "сетка 3 байт: хвост неполной строки (колонка 3) -> -1");
+            EqI (d3.ByteIndexAt (218, 4), -1, "сетка 3 байт: хвост неполной строки (колонка 15) -> -1");
+            EqI (d3.ByteIndexAt (68, 24), -1, "сетка 3 байт: ниже последней строки контента -> -1");
+            EqI (d3.ByteIndexAt (68, 164), -1, "сетка 3 байт: глубоко под контентом, но внутри окна -> -1");
+            d3.TopRow = 7;
+            EqI (d3.TopRow, 0, "сетка 3 байт: TopRow кламбуется в MaxTopRow = 0");
+
+            NbtHexModel.HexLayout d0 = Lay (0);
+            EqI (d0.TotalRows, 0, "пустой документ: TotalRows = 0");
+            EqI (d0.ContentHeight, 0, "пустой документ: ContentHeight = 0");
+            EqI (d0.MaxTopRow, 0, "пустой документ: MaxTopRow = 0");
+            EqI (d0.ByteIndexAt (68, 4), -1, "пустой документ: тап в начало сетки -> -1 (байта нет)");
+            EqI (d0.ByteIndexAt (200, 100), -1, "пустой документ: тап в середину вью -> -1");
+
+            // хвост неполной последней строки (2 строки)
+            NbtHexModel.HexLayout d18 = Lay (18);
+            EqI (d18.TotalRows, 2, "сетка 18 байт: TotalRows = 2");
+            EqI (d18.ByteIndexAt (68, 24), 16, "сетка 18 байт: строка 1, колонка 0 -> 16");
+            EqI (d18.ByteIndexAt (78, 24), 17, "сетка 18 байт: строка 1, колонка 1 -> 17 (последний байт)");
+            EqI (d18.ByteIndexAt (88, 24), -1, "сетка 18 байт: строка 1, колонка 2 (пустая) -> -1");
+            EqI (d18.ByteIndexAt (68, 44), -1, "сетка 18 байт: строка 2 (её нет) -> -1");
+
+            // прокрученная сетка: в окне строки 10..18, байты 160..299
+            EqI (m.ByteIndexAt (68, 4), 160, "прокрутка TopRow=10: верх окна -> байт 160");
+            EqI (m.ByteIndexAt (178, 164), 299, "прокрутка TopRow=10: (178,164) -> последний байт 299");
+            EqI (m.ByteIndexAt (188, 164), -1, "прокрутка TopRow=10: ячейка после последнего байта -> -1");
+            EqI (m.ByteIndexAt (218, 164), -1, "прокрутка TopRow=10: хвост неполной строки -> -1");
+            EqI (m.ByteIndexAt (68, 184), -1, "прокрутка TopRow=10: ниже окна -> -1");
+
+            // RowAt
+            EqI (a.RowAt (4), 0, "RowAt(4) = 0 (верх первой строки)");
+            EqI (a.RowAt (23), 0, "RowAt(23) = 0 (низ первой строки)");
+            EqI (a.RowAt (24), 1, "RowAt(24) = 1 (граница относится к нижней строке)");
+            EqI (a.RowAt (164), 8, "RowAt(164) = 8 (последняя видимая строка)");
+            EqI (a.RowAt (183), 8, "RowAt(183) = 8");
+            EqI (a.RowAt (184), -1, "RowAt(184) = -1 (за пределами окна)");
+            EqI (a.RowAt (3), -1, "RowAt(3) = -1 (над контентом)");
+            EqI (m.RowAt (4), 10, "RowAt после прокрутки: (4) -> строка 10");
+            EqI (m.RowAt (164), 18, "RowAt после прокрутки: (164) -> строка 18");
+            EqI (m.RowAt (184), -1, "RowAt после прокрутки: (184) -> -1");
+
+            // ---- длины и высота окна: TotalRows / ContentHeight ----
+            int[] lens = new int[] { 0, 1, 15, 16, 17, 31, 32, 300, 4096 };
+            int[] expRows = new int[] { 0, 1, 1, 1, 2, 2, 2, 19, 256 };
+
+            for (int i = 0; i < lens.Length; i++) {
+                NbtHexModel.HexLayout lx = Lay (lens[i]);
+
+                EqI (lx.TotalRows, expRows[i], "TotalRows(" + Num (lens[i]) + " байт) = " + Num (expRows[i]));
+                EqI (lx.ContentHeight, expRows[i] * LCh, "ContentHeight(" + Num (lens[i]) + ") = строк * CellH");
+                EqI (lx.ByteLength, lens[i], "ByteLength(" + Num (lens[i]) + ") сохраняется");
+            }
+
+            int[] viewHs = new int[] { 0, 8, 12, 23, 24, 27, 44, 104, 204, 1000, -50 };
+
+            // целочисленное ДЕЛЕНИЕ ВНИЗ: полной считается только строка, целиком помещающаяся между
+            // отступами, поэтому ViewH=24 -> (24-8)/20 = 0 строк, ViewH=44 -> 1, ViewH=104 -> 4
+            int[] expVisible = new int[] { 0, 0, 0, 0, 0, 0, 1, 4, 9, 49, 0 };
+
+            for (int i = 0; i < viewHs.Length; i++) {
+                NbtHexModel.HexLayout lx = Lay (300, viewHs[i]);
+                int vh = (viewHs[i] < 0) ? 0 : viewHs[i];
+
+                EqI (lx.ViewH, vh, "ViewH(" + Num (viewHs[i]) + ") после нормализации");
+                EqI (lx.VisibleRows, expVisible[i], "VisibleRows при ViewH=" + Num (viewHs[i]) + " = (ViewH - 2*Padding)/CellH");
+            }
+
+            // окно больше контента: MaxTopRow = 0; окно в 1 строку: MaxTopRow = TotalRows - 1
+            EqI (Lay (300, 1000).MaxTopRow, 0, "окно (49 строк) больше контента (19) => MaxTopRow = 0");
+            EqI (Lay (300, 44).MaxTopRow, 18, "окно в ОДНУ полную строку (ViewH=44) => MaxTopRow = 19-1 = 18");
+            EqI (Lay (300, 24).MaxTopRow, 18, "окно без полной строки (VisibleRows=0) трактуется как однострочное => MaxTopRow = 18");
+            EqI (Lay (300, 12).MaxTopRow, 18, "нулевое окно => MaxTopRow = 18 (прокрутка к последней строке доступна)");
+            EqI (Lay (16, 24).MaxTopRow, 0, "16 байт (1 строка), окно 1 строка => MaxTopRow = 0");
+            EqI (Lay (17, 24).MaxTopRow, 1, "17 байт (2 строки), окно 1 строка => MaxTopRow = 1");
+            EqI (Lay (1, 12).MaxTopRow, 0, "1 байт и нулевое окно => MaxTopRow = 0");
+
+            // TopRow через сеттер и через SetViewport
+            NbtHexModel.HexLayout v = Lay (300, LViewH);
+            v.TopRow = 4;
+            EqI (v.TopRow, 4, "TopRow сеттер: допустимое значение проходит");
+            v.TopRow = 999;
+            EqI (v.TopRow, 10, "TopRow сеттер: выше MaxTopRow -> 10");
+            v.TopRow = -7;
+            EqI (v.TopRow, 0, "TopRow сеттер: отрицательный -> 0");
+
+            NbtHexModel.HexLayout wp = Lay (300, LViewH, 10);
+            wp.SetViewport (400, 12);
+            EqI (wp.VisibleRows, 0, "SetViewport: маленькое окно -> VisibleRows = 0");
+            EqI (wp.MaxTopRow, 18, "SetViewport: при нулевом окне прокрутка доступна до последней строки");
+            EqI (wp.TopRow, 10, "SetViewport: TopRow остаётся допустимым (10 <= 18)");
+            wp.SetViewport (400, 1000);
+            EqI (wp.VisibleRows, 49, "SetViewport: большое окно -> 49 строк");
+            EqI (wp.MaxTopRow, 0, "SetViewport: MaxTopRow пересчитан в 0");
+            EqI (wp.TopRow, 0, "SetViewport: TopRow кламбуется при сужении диапазона прокрутки");
+            wp.SetViewport (-100, -100);
+            EqI (wp.ViewW, 0, "SetViewport: отрицательная ширина -> 0");
+            EqI (wp.ViewH, 0, "SetViewport: отрицательная высота -> 0");
+            EqI (wp.VisibleRows, 0, "SetViewport: нулевой высоте -> 0 видимых строк");
+
+            // укорочение контента обязано вернуть верх окна в допустимый диапазон
+            NbtHexModel.HexLayout shrink = Lay (300, LViewH, 10);
+            EqI (shrink.TopRow, 10, "до укорочения: TopRow = 10");
+            shrink.ByteLength = 17;
+            EqI (shrink.TotalRows, 2, "укорочение до 17 байт: TotalRows = 2");
+            EqI (shrink.MaxTopRow, 0, "укорочение: MaxTopRow = 2-9 -> 0");
+            EqI (shrink.TopRow, 0, "укорочение: TopRow автоматически клампован в 0");
+            shrink.ByteLength = -5;
+            EqI (shrink.ByteLength, 0, "ByteLength: отрицательное значение -> 0");
+            EqI (shrink.TotalRows, 0, "ByteLength = 0: TotalRows = 0");
+
+            // ---- ClampTopRow (прокрутка с удержанием строки каретки в окне) ----
+            NbtHexModel.HexLayout c = Lay (300);
+            EqI (c.ClampTopRow (0, 0), 0, "ClampTopRow(0, 0) = 0");
+            EqI (c.ClampTopRow (5, 5), 5, "ClampTopRow(5, 5) = 5 (каретка в окне)");
+            EqI (c.ClampTopRow (5, 13), 5, "ClampTopRow(5, 13) = 5 (каретка на нижней границе окна 5..13)");
+            EqI (c.ClampTopRow (5, 14), 6, "ClampTopRow(5, 14) = 6 (каретка ниже окна -> сдвиг на 6)");
+            EqI (c.ClampTopRow (5, 4), 4, "ClampTopRow(5, 4) = 4 (каретка выше окна -> сдвиг на 4)");
+            EqI (c.ClampTopRow (5, 0), 0, "ClampTopRow(5, 0) = 0 (каретка в самом верху)");
+            EqI (c.ClampTopRow (100, 18), 10, "ClampTopRow(100, 18) = 10 (верх клампован, каретка как раз видна)");
+            EqI (c.ClampTopRow (100, 0), 0, "ClampTopRow(100, 0) = 0 (каретка тянет окно наверх)");
+            EqI (c.ClampTopRow (-3, 0), 0, "ClampTopRow(-3, 0) = 0");
+            EqI (c.ClampTopRow (-3, 2), 0, "ClampTopRow(-3, 2) = 0 (окно и так накрывает каретку)");
+            EqI (c.ClampTopRow (5, -1), 0, "ClampTopRow(5, -1) = 0 (отрицательная строка каретки -> верх 0)");
+            EqI (c.ClampTopRow (7, 0), 0, "ClampTopRow(7, 0) = 0");
+            EqI (c.ClampTopRow (0, 18), 10, "ClampTopRow(0, 18) = 10 (последняя строка доступна только при верхнем окне 10)");
+            EqI (Lay (3, LViewH).ClampTopRow (5, 0), 0, "окно больше контента: любой ClampTopRow -> 0");
+            EqI (Lay (300, 24).ClampTopRow (0, 5), 5, "однострочное окно: каретка 5 -> верх 5");
+            EqI (Lay (300, 24).ClampTopRow (18, 5), 5, "однострочное окно: каретка важнее желаемого верха");
+            EqI (Lay (300, 24).ClampTopRow (99, 18), 18, "однострочное окно: верх клампован в 18");
+
+            NbtHexModel.HexLayout big = Lay (4096);
+            EqI (big.TotalRows, 256, "4096 байт: TotalRows = 256");
+            EqI (big.MaxTopRow, 247, "4096 байт, окно 9 строк: MaxTopRow = 247");
+            EqI (big.ClampTopRow (1000, 255), 247, "ClampTopRow(1000, 255) = 247 (каретка видна при верхнем окне 247)");
+            EqI (big.ClampTopRow (300, 10), 10, "ClampTopRow(300, 10) = 10 (каретка тянет окно наверх)");
+            EqI (big.ByteIndexAt (68, 4), 0, "большая сетка при TopRow=0: верх окна -> байт 0");
+            big.TopRow = 247;
+            EqI (big.ByteIndexAt (68, 4), 3952, "большая сетка при TopRow=247: верх окна -> байт 3952");
+            EqI (big.ByteIndexAt (68, 164), 4080, "большая сетка при TopRow=247: последняя строка -> 4080");
+            EqI (big.ByteIndexAt (218, 164), 4095, "большая сетка: последний байт 4095 доступен");
+            EqI (big.ByteIndexAt (228, 164), -1, "большая сетка: за hex-областью -> -1");
+
+            // ---- инварианты: хит-тест против прямоугольника, окно рисования против каретки ----
+            bool hitMatchesRect = true;
+            bool drawWindowCoversCaret = true;
+            int configs = 0;
+
+            foreach (int len in lens) {
+                foreach (int viewH in viewHs) {
+                    NbtHexModel.HexLayout lx = Lay (len, viewH);
+                    int visible = lx.VisibleRows < 1 ? 1 : lx.VisibleRows;
+
+                    foreach (int caretRow in new int[] { 0, lx.TotalRows / 2, lx.TotalRows - 1 }) {
+                        if (caretRow < 0)
+                            continue;
+
+                        configs++;
+                        lx.TopRow = lx.ClampTopRow (lx.ViewH / 3, caretRow);
+
+                        int top = lx.TopRow;
+                        int bottom = top + visible;
+                        if (bottom > lx.TotalRows)
+                            bottom = lx.TotalRows;
+
+                        // строка каретки обязана попасть в окно [top, bottom)
+                        if (lx.TotalRows > 0 && (caretRow < top || caretRow >= bottom))
+                            drawWindowCoversCaret = false;
+
+                        // каждая ячейка в окне должна попадать сама в себя и в свой прямоугольник
+                        for (int row = top; row < bottom; row++) {
+                            for (int col = 0; col < NbtHexModel.BytesPerRow; col++) {
+                                int index = NbtHexModel.PositionOf (row, col);
+                                if (index >= len)
+                                    continue;
+
+                                NbtHexModel.RectI cell = lx.CellRect (index);
+
+                                if (lx.ByteIndexAt (cell.Left, cell.Top) != index
+                                    || lx.ByteIndexAt (cell.Right - 1, cell.Bottom - 1) != index
+                                    || !cell.Contains (cell.Left, cell.Top)
+                                    || cell.Contains (cell.Right, cell.Bottom)
+                                    || cell.Left < lx.HexLeft || cell.Right > lx.HexRight
+                                    || cell.Width != lx.CellW || cell.Height != lx.CellH)
+                                    hitMatchesRect = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Check (configs >= 200, "перебор конфигураций сетки (длина x высота окна x строка каретки) не меньше 200, факт=" + Num (configs));
+            Check (hitMatchesRect, "инвариант: ByteIndexAt совпадает с CellRect на ВСЕХ ячейках окна (все длины и высоты)");
+            Check (drawWindowCoversCaret, "инвариант: ClampTopRow держит строку каретки в окне рисования [TopRow, TopRow+VisibleRows)");
+
+            // ScrollRows-подобная логика: прокрутка на строку не выбрасывает каретку из окна
+            bool scrollKeepsCaret = true;
+            NbtHexModel.HexLayout sc = Lay (300);
+
+            for (int step = 0; step < 12; step++) {
+                sc.TopRow = sc.ClampTopRow (sc.TopRow + 1, 3);
+
+                if (3 < sc.TopRow || 3 > sc.TopRow + sc.VisibleRows - 1)
+                    scrollKeepsCaret = false;
+            }
+
+            Check (scrollKeepsCaret, "ScrollRows(+1) x12 с кареткой в строке 3: каретка всегда в окне");
+            EqI (sc.TopRow, 3, "окно скользит за кареткой, пока она не прижмётся к верху окна (TopRow = 3)");
+
+            sc = Lay (300);
+
+            for (int step = 0; step < 12; step++)
+                sc.TopRow = sc.ClampTopRow (sc.TopRow + 1, 17);
+
+            EqI (sc.TopRow, 10, "ScrollRows(+1) x12 к строке 17: окно дошло до MaxTopRow=10 и дальше не идёт");
+            EqI (sc.TopRow + sc.VisibleRows - 1, 18, "последняя видимая строка при этом окне = 18");
+            EqI (sc.ByteIndexAt (68, 4), 160, "после прокрутки к концу вверху окна байт 160");
+            EqI (sc.ByteIndexAt (68, 164), 288, "после прокрутки к концу внизу окна строка 18 (байт 288)");
+
+            // рефлексионный состав: имена и константы ТЗ присутствуют
+            string[] needLayout = new string[] {
+                "CellW", "CellH", "OffsetW", "AsciiW", "Padding", "ViewW", "ViewH", "TopRow", "VisibleRows",
+                "BytesPerRow", "RowTop", "CellLeft", "CellRect", "OffsetRect", "AsciiRect", "ByteIndexAt",
+                "ClampTopRow", "TotalRows", "ContentHeight",
+            };
+            foreach (string name in needLayout)
+                Check (HasMember (typeof (NbtHexModel.HexLayout), name), "HexLayout." + name + " существует (состав ТЗ S10b)");
+
+            Console.WriteLine ();
+        }
+
+        // Снять комментарии с исходника: проверки «в файле нет AndroidX/RecyclerView/…» обязаны
+        // смотреть на КОД, а не на текст комментариев, где эти имена поименованы как запрет.
+        private static string StripComments (string text)
+        {
+            StringBuilder sb = new StringBuilder ();
+
+            foreach (string line in (text ?? "").Replace ("\r\n", "\n").Split ('\n')) {
+                int idx = line.IndexOf ("//", StringComparison.Ordinal);
+
+                if (idx >= 0)
+                    sb.Append (line.Substring (0, idx));
+                else
+                    sb.Append (line);
+
+                sb.Append ('\n');
+            }
+
+            return sb.ToString ();
+        }
+
+        // ------------------------------------------------------------------
+        //  18. Дисциплина исходников фазы S10b: собственный View, интерактивный путь, ресурсы
+        // ------------------------------------------------------------------
+
+        // Новые подписи hex-клавиатуры: РОВНО эти имена и РОВНО эти значения (ASCII) — контракт
+        // `uiautomator dump`, по которым координатор находит кнопки на устройстве.
+        private static readonly string[] HexButtonNames = new string[] {
+            "hex_left", "hex_right", "hex_up", "hex_down", "hex_bksp", "hex_del", "hex_ins", "hex_selall",
+            "hex_0", "hex_1", "hex_2", "hex_3", "hex_4", "hex_5", "hex_6", "hex_7", "hex_8", "hex_9",
+            "hex_a", "hex_b", "hex_c", "hex_d", "hex_e", "hex_f",
+        };
+
+        private static readonly string[] HexButtonValues = new string[] {
+            "left", "right", "up", "down", "bksp", "del", "ins", "selall",
+            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+            "A", "B", "C", "D", "E", "F",
+        };
+
+        private static void HexViewDisciplineChecks ()
+        {
+            Console.WriteLine ("--- 18. дисциплина S10b: HexView без AndroidX, интерактивный путь в форме, ресурсы подписей ---");
+
+            string dir = Path.Combine (_repoRoot, "NBTExplorer.Android");
+            string viewPath = Path.Combine (dir, "HexView.cs");
+            string hexPath = Path.Combine (dir, "NbtHexModel.cs");
+            string hostPath = Path.Combine (dir, "AndroidFormHost.cs");
+            string stringsPath = Path.Combine (dir, "Resources", "values", "strings.xml");
+            string csprojPath = Path.Combine (dir, "NBTExplorer.Android.csproj");
+
+            foreach (string path in new string[] { viewPath, hexPath, hostPath, stringsPath, csprojPath })
+                Check (File.Exists (path), "файл S10b найден: " + Path.GetFileName (path));
+
+            if (!File.Exists (viewPath) || !File.Exists (hexPath) || !File.Exists (hostPath)
+                || !File.Exists (stringsPath) || !File.Exists (csprojPath)) {
+                Console.WriteLine ();
+                return;
+            }
+
+            // ---- (1) HexView: только Mono.Android, никакой AndroidX и никаких текстовых редакторов ----
+            string viewText = File.ReadAllText (viewPath);
+            string viewCode = StripComments (viewText);   // запретительные проверки смотрят на КОД, не на комментарии
+            Check (viewText.Contains ("public sealed class HexView : View"), "HexView — public sealed класс на базе `Android.Views.View`");
+            Check (!viewCode.Contains ("AndroidX") && !viewCode.Contains ("androidx"), "в HexView.cs нет AndroidX");
+            Check (!viewCode.Contains ("Android.Support") && !viewCode.Contains ("android.support"), "в HexView.cs нет Android.Support");
+            Check (!viewCode.Contains ("RecyclerView"), "в HexView.cs нет RecyclerView");
+            Check (!viewCode.Contains ("EditText"), "в HexView.cs нет EditText (редактор байтов — собственный View)");
+            Check (!viewCode.Contains ("Fragment"), "в HexView.cs нет фрагментов");
+            Check (!viewCode.Contains ("ListView"), "в HexView.cs нет ListView/адаптеров");
+            Check (!viewCode.Contains ("AlertDialog") && !viewCode.Contains ("SetView ("), "HexView не строит диалогов (диалог — ответственность AndroidFormHost)");
+            Check (viewText.Contains ("using Android.Views;") && viewText.Contains ("using Android.Graphics;"),
+                   "HexView подключает только фреймворковые пространства имён");
+            Check (!viewCode.Contains ("Android.Text") && !viewCode.Contains ("InputType"),
+                   "HexView не работает с IME/типами ввода (клавиатура — аппаратная, ввод идёт кнопками диалога)");
+            Check (viewText.Contains ("Typeface.Monospace"), "отрисовка моноширинным шрифтом (Typeface.Monospace)");
+            Check (viewText.Contains ("protected override void OnDraw (Canvas canvas)"), "OnDraw переопределён");
+            Check (viewText.Contains ("public override bool OnTouchEvent (MotionEvent e)"), "OnTouchEvent переопределён");
+            Check (viewText.Contains ("public override bool OnKeyDown (Keycode keyCode, KeyEvent e)"), "OnKeyDown переопределён");
+            Check (viewText.Contains ("Focusable = true") && viewText.Contains ("FocusableInTouchMode = true"),
+                   "фокус и приём клавиш в touch-режиме включены");
+            Check (viewText.Contains ("MotionEventActions.Down") && viewText.Contains ("MotionEventActions.Move")
+                   && viewText.Contains ("MotionEventActions.Up"), "жест DOWN/MOVE/UP разобраны");
+            Check (viewText.Contains ("_layout.ByteIndexAt"), "касание переводится в HexLayout.ByteIndexAt (геометрия — в слое)");
+            Check (viewText.Contains ("SetSelection (_touchAnchor"), "ACTION_MOVE использует anchor из ACTION_DOWN");
+            Check (viewText.Contains ("Keycode.DpadLeft") && viewText.Contains ("Keycode.DpadRight")
+                   && viewText.Contains ("Keycode.DpadUp") && viewText.Contains ("Keycode.DpadDown"),
+                   "стрелки клавиатуки ведут себя как в ТЗ (Dpad-клавиши Mono.Android)");
+            Check (viewText.Contains ("Keycode.Del") && viewText.Contains ("Keycode.ForwardDel"),
+                   "Del/ForwardDel: в Android Keycode.Del = backspace, ForwardDel = удаление после каретки");
+            Check (viewText.Contains ("Keycode.Insert"), "Insert переключает Overwrite");
+            Check (viewText.Contains ("Keycode.Num0") && viewText.Contains ("Keycode.Numpad0")
+                   && viewText.Contains ("Keycode.A") && viewText.Contains ("Keycode.F"),
+                   "разряды берутся из клавиш цифр и букв (в Mono.Android 34 цифры — Num0..Num9, НЕ Keycode0..)");
+            Check (viewText.Contains ("TypingNibble"), "ввод разрядов идёт в HexDocument.TypingNibble");
+            Check (viewText.Contains ("ClampTopRow") && viewText.Contains ("public void ScrollRows (int delta)"),
+                   "прокрутка: ScrollRows + ClampTopRow (окно считает слой)");
+            Check (viewText.Contains ("Invalidate ()"), "Invalidate после мутаций");
+            Check (viewText.Contains ("internal event Action StateChanged"), "StateChanged — делегат без Android-типов");
+            Check (viewText.Contains ("\"X2\"") && viewText.Contains ("\"X8\""), "байты печатаются X2, смещение строки — X8");
+            Check (viewText.Contains ("0x20") && viewText.Contains ("0x7E") && viewText.Contains ("\".\""),
+                   "ASCII-колонка: печатаемые 0x20..0x7E, иначе `.`");
+            Check (viewText.Contains ("PendingNibble"), "недождданный разряд участвует в отрисовке");
+            Check (viewText.Contains ("HeightForRows"), "HexView сам считает ЯВНУЮ высоту для LayoutParams диалога");
+            Check (!viewCode.Contains ("NBTE-"), "в HexView.cs нет печатаемых NBTE-строк");
+            Check (!viewCode.Contains ("System.Drawing") && !viewCode.Contains ("System.Windows"), "никаких десктопных пространств имён");
+            EqI (CountNamespaceDecls (viewText), 1, "у HexView ровно ОДНО объявление namespace");
+            Check (viewText.Contains ("NbtHexModel.HexLayout") || viewText.Contains ("HexLayout "),
+                   "HexView обращается к метрикам чистого слоя");
+
+            // ---- (1б) ловушка привязки Mono.Android 34: Paint.SetColor (Color) = setColor (long) ----
+            //
+            // Подтверждение на устройстве (фаза S10b, повторено сdiag-укладкой координатора):
+            // вызов `Paint.SetColor (Color)` в конструкторе вью ронял сборку всего диалога
+            // IllegalArgumentException «Invalid ID: <n>» (ColorSpace.get трактует ARGB-целое как
+            // ColorSpace-qualified long). Безопасная форма — свойство `Paint.Color` (= setColor (int)).
+            // Проверки сняты по КОДУ (StripComments): в комментариях это имя поименовано как запрет.
+            EqI (CountOccurrences (viewCode, "SetColor"), 0,
+                 "в HexView.cs нет НИ ОДНОГО SetColor (в привязке 34 это setColor(long) → падение вью на устройстве)");
+            EqI (CountOccurrences (viewCode, "GetColor"), 0, "в HexView.cs нет GetColor (та же ColorSpace-qualified перегрузка)");
+            EqI (CountOccurrences (viewCode, "SetARGB") + CountOccurrences (viewCode, "SetArgb"), 0,
+                 "в HexView.cs нет SetARGB/SetArgb (привязка 34 не имеет такой перегрузки вовсе)");
+            EqI (CountOccurrences (viewCode, "ColorSpace"), 0, "в HexView.cs нет обращений к ColorSpace");
+            EqI (CountOccurrences (viewCode, "SetPaintColor ("), 7,
+                 "цвет палитры задаётся только хелпером: шесть вызовов + одно его определение");
+            EqI (CountOccurrences (viewCode, "paint.Color = Color.ParseColor ("), 1,
+                 "в хелпере ровно ОДНО присваивание свойства Color (никаких дублирующих тел)");
+
+            foreach (string paint in new string[] { "_hexPaint", "_asciiPaint", "_offsetPaint",
+                                                    "_selectionPaint", "_pendingPaint", "_caretPaint" })
+                EqI (CountOccurrences (viewCode, "SetPaintColor (" + paint + ", "), 1,
+                     "цвет " + paint + " присваивается ровно одним вызовом SetPaintColor");
+
+            int helper = viewCode.IndexOf ("private static void SetPaintColor", StringComparison.Ordinal);
+            int helperBody = (helper >= 0) ? viewCode.IndexOf ("{", helper, StringComparison.Ordinal) : -1;
+            int helperEnd = (helperBody >= 0) ? viewCode.IndexOf ("}", helperBody, StringComparison.Ordinal) : -1;
+            string body = (helperBody >= 0 && helperEnd > helperBody) ? viewCode.Substring (helperBody, helperEnd - helperBody + 1) : "";
+
+            Check (body.Length > 0, "тело SetPaintColor найдено (для контроля формы присваивания цвета)");
+            EqI (CountOccurrences (body, "SetColor"), 0, "внутри SetPaintColor нет НИ ОДНОГО метода Paint с SetColor");
+            EqI (CountOccurrences (body, "ParseColor"), 1, "внутри SetPaintColor ровно один ParseColor");
+            Check (body.Contains ("paint.Color = Color.ParseColor ("), "SetPaintColor использует форму свойства Color = setColor (int)");
+            EqI (body.Split ('\n').Length, 3, "тело SetPaintColor — ровно одна строка присваивания (без разрастания)");
+            EqI (CountOccurrences (viewCode, "SetBackgroundColor ("), 1,
+                 "фон вью — ровно один View.SetBackgroundColor (это Java setBackgroundColor(int), не Paint.setColor(long); на устройстве работает)");
+
+            // ---- (1в) остальные длинные/объектные перегрузки привязки, опасные на устройстве ----
+            EqI (CountOccurrences (viewCode, "SetStyle"), 0,
+                 "в HexView.cs нет Paint.SetStyle (рамка каретки намеренно собрана четырьмя filled-прямоугольниками)");
+            EqI (CountOccurrences (viewCode, "SetShader") + CountOccurrences (viewCode, "SetMaskFilter")
+                 + CountOccurrences (viewCode, "SetXfermode") + CountOccurrences (viewCode, "SetFilterBitmap"), 0,
+                 "в HexView.cs нет Shader/MaskFilter/Xfermode/FilterBitmap");
+            EqI (CountOccurrences (viewCode, "SetTypeface"), 1, "Typeface задаётся ровно один раз (моноширинный)");
+            EqI (CountOccurrences (viewCode, "new Paint ("), 6, "палитра статична: ровно шесть объектов Paint (один из — копия)");
+
+            // ---- (2) чистота слоя сохранена, метрики добавлены в него, а не в View ----
+            string hexText = File.ReadAllText (hexPath);
+            string strippedHex = hexText.Replace ("NBTExplorer.Android", "");
+            Check (!strippedHex.Contains ("Android."), "в NbtHexModel.cs по-прежнему нет обращений к привязке платформы");
+            Check (!strippedHex.Contains ("using Android"), "в NbtHexModel.cs нет using Android…");
+            Check (!hexText.Contains ("Android.Graphics"), "в NbtHexModel.cs нет Android.Graphics (прямоугольник — свой, int-овый)");
+            Check (!hexText.Contains ("System.Drawing"), "в NbtHexModel.cs нет System.Drawing");
+            Check (!hexText.Contains ("Paint") && !hexText.Contains ("Canvas"), "в чистом слое нет ни Paint, ни Canvas (отрисовка — в View)");
+            Check (hexText.Contains ("internal sealed class HexLayout"), "HexLayout — internal sealed вложенный класс чистого слоя");
+            Check (hexText.Contains ("internal struct RectI"), "RectI — собственный int-прямоугольник (без платформенного Rect)");
+            Check (hexText.Contains ("public const int BytesPerRow = NbtHexModel.BytesPerRow;"),
+                   "BytesPerRow слоя представления НЕ переопределяется, а берётся у кодека");
+            EqI (CountOccurrences (hexText, "BytesPerRow = 16"), 1, "литерал «BytesPerRow = 16» в слое по-прежнему один");
+            Check (hexText.Contains ("public static string FormatStatus (HexDocument doc)"),
+                   "формат статусной строки живёт в чистом слое (проверяется зондом, а не смоуком)");
+            Check (hexText.Contains ("StatusModeInsert = \"ins\"") && hexText.Contains ("StatusModeOverwrite = \"ovr\""),
+                   "токены режима ins/ovr заданы в слое");
+            Check (hexText.Contains ("ByteIndexAt") && hexText.Contains ("ClampTopRow") && hexText.Contains ("CellRect"),
+                   "метрики хит-теста и прокрутки — в слое");
+
+            // ---- (3) AndroidFormHost: интерактивный путь на View + ТЕКСТОВЫЙ путь только в авто-режиме ----
+            string hostText = File.ReadAllText (hostPath);
+            string hostCode = StripComments (hostText);
+            Check (hostText.Contains ("PromptHexEditor ("), "интерактивный путь вызывает PromptHexEditor");
+            Check (hostText.Contains ("new HexView (_owner, doc)"), "диалог создаёт собственный HexView поверх того же HexDocument");
+            Check (hostText.Contains ("AddHexNavigationRow") && hostText.Contains ("AddHexDigitRows")
+                   && hostText.Contains ("AddHexDigitRow"), "ряды кнопок hex-клавиатуры собираются отдельными методами");
+            Check (hostText.Contains ("MakeHexButton"), "кнопки ряда — общий compact-хелпер (подписи из ресурсов)");
+            Check (hostText.Contains ("HexViewHeightPx"), "высота View в диалоге задаётся ЯВНО (ловушка wrap_content)");
+            EqI (CountOccurrences (hostText, "HexViewHeightPx"), 2, "HexViewHeightPx: одно определение и один вызов (высота именно для HexView)");
+            Check (hostText.Contains ("column.AddView (view,"), "HexView добавляется в панель диалога с layout-параметрами");
+            EqI (CountOccurrences (hostText, "SetView (column)"), 1, "панель hex-диалога публикуется через SetView ровно один раз");
+            Check (hostText.Contains ("AcceptHexEdit"), "OK в hex-диалоге проходит через собственную точку принятия");
+            Check (hostText.Contains ("ValidateElementSize (doc.Length, doc.BytesPerElement)"),
+                   "OK проверяет кратность РАЗМЕРУ ЭЛЕМЕНТА до принятия (тот же метод, что и текстовый путь)");
+            Check (hostText.Contains ("status.Text = NbtHexModel.HexSizeError"),
+                   "при отказе валидации в статус уходит РОВНО текст HexSizeError");
+            Check (hostText.Contains ("ToastNote (NbtHexModel.HexSizeError)"), "заметка об отказе — non-blocking Toast (не ShowNotice с UI-потока)");
+            Check (hostText.Contains ("g.AfterShown"), "гейт умеет хук после Show (перезапись обработчика кнопки OK)");
+            Check (hostText.Contains ("GetButton (ButtonPositiveId)") && hostText.Contains ("private const int ButtonPositiveId = -1"),
+                   "кнопка OK перезаписывается по Java-id BUTTON_POSITIVE = -1 (константа привязки устарела — CS0619)");
+            Check (hostText.Contains ("builder.SetTitle (g.Title)"),
+                   "заголовок hex-диалога ставится через SetTitle (литеральная строка), а не через SetMessage");
+            Check (hostText.Contains ("string title = \"Edit bytes: \" + nodeName"),
+                   "заголовок начинается с базовой части `Edit bytes` и содержит имя узла");
+            Check (hostText.Contains ("string nodeName = string.IsNullOrEmpty (data.NodeName) ? \"tag\" : data.NodeName;"),
+                   "имя узла для заголовка берётся из DTO с резервом `tag`");
+            Check (hostText.Contains ("data.Data = doc.ToArray ()"), "принятые данные интерактивного пути идут из снимка документа");
+            Check (hostText.Contains ("if (_auto != null)") && hostText.Contains ("return EditBytesTextPath (data, doc, per);"),
+                   "ТЕКСТОВЫЙ путь вызывается ТОЛЬКО из ветки авто-режима (интерактив на нём не работает)");
+            Check (hostText.Contains ("PromptText (\"Edit bytes\", message, text, InputMultiline, AutoChannel.Text, out input)"),
+                   "текстовый путь авто-режима сохранён дословно (PromptText + InputMultiline + AutoChannel.Text)");
+            Check (hostText.Contains ("NbtHexModel.FormatStatus (doc)"), "статус диалога печатает слой, а не сам хост");
+            Check (hostText.Contains ("view.StateChanged += delegate { status.Text = NbtHexModel.FormatStatus (doc); }"),
+                   "изменение документа обновляет статусную строку через колбэк View");
+            Check (!hostCode.Contains ("AndroidX") && !hostCode.Contains ("androidx"), "в AndroidFormHost.cs нет AndroidX");
+            Check (!hostText.Contains ("NBTE-HEX"), "литерал формата HEX-строки по-прежнему только в NbtProbeLog.cs");
+
+            foreach (string name in HexButtonNames)
+                Check (hostText.Contains ("Resource.String." + name), "хост использует подпись из ресурса " + name);
+
+            // интерактивный путь НЕ должен блокировать формы с UI-потока: в секции хост-редактора
+            // обязана быть только non-blocking заметка (ToastNote), но не ShowNotice со своим гейтом
+            int hexStart = hostText.IndexOf ("private bool PromptHexEditor", StringComparison.Ordinal);
+            int hexEnd = hostText.IndexOf ("private void ShowNotice", StringComparison.Ordinal);
+            Check (hexStart >= 0 && hexEnd > hexStart, "секция hex-редактора в AndroidFormHost.cs найдена (для контроля потока вызова)");
+
+            string hexSection = (hexStart >= 0 && hexEnd > hexStart) ? hostText.Substring (hexStart, hexEnd - hexStart) : "";
+            string hexCode = StripComments (hexSection);
+            Check (hexSection.Length > 0 && !hexCode.Contains ("ShowNotice"),
+                   "в интерактивном hex-пути НЕТ блокирующего ShowNotice (взаимная блокировка UI-потока с уже ждущим диалогом)");
+            Check (hexSection.Contains ("ToastNote (NbtHexModel.HexSizeError)"), "отказ валидации hex-диалога показывается Toast'ом");
+            Check (hexSection.Contains ("Gate g = new Gate ()") && hexSection.Contains ("RunDialog (g, delegate"),
+                   "hex-редактор построен на той же блокирующей машинерии (Gate + RunDialog + RunOnUiThread)");
+            Check (hexSection.Contains ("new CancelWatcher (g)") && hexSection.Contains ("new DismissWatcher (g)"),
+                   "hex-диалог подключает тех же слушателей cancel/dismiss («назад» и Abandon = отмена)");
+            Check (!hexCode.Contains ("DataNode"), "интерактивный hex-путь не трогает модель данных (только HexDocument)");
+            Check (hexSection.Contains ("Accepted"), "исход hex-диалога читается из гейта (Accepted)");
+
+            // ---- (4) ресурсы подписей: имена, значения и зафиксированные ловушки ----
+            string stringsText = File.ReadAllText (stringsPath);
+            MatchCollection found = Regex.Matches (stringsText, "<string name=\"([A-Za-z0-9_]+)\">([^<]*)</string>");
+
+            Dictionary<string, string> values = new Dictionary<string, string> ();
+            int dupes = 0;
+            foreach (Match mm in found) {
+                if (values.ContainsKey (mm.Groups[1].Value))
+                    dupes++;
+
+                values[mm.Groups[1].Value] = mm.Groups[2].Value;
+            }
+
+            EqI (dupes, 0, "в strings.xml нет дублирующихся имён подписей");
+            Check (found.Count >= 61, "подписей в strings.xml не меньше 61 (36 прежних + 25 новых S10b), факт=" + Num (found.Count));
+
+            foreach (string name in HexButtonNames) {
+                string value;
+                bool has = values.TryGetValue (name, out value);
+                Check (has, "подпись " + name + " объявлена в strings.xml");
+
+                if (has) {
+                    int want = Array.IndexOf (HexButtonNames, name);
+                    EqS (value, HexButtonValues[want], "значение " + name + " = " + HexButtonValues[want] + " (ASCII, контракт uiautomator)");
+                }
+            }
+
+            Check (values.ContainsKey ("ttl_hex"), "заголовок ttl_hex объявлен");
+            EqS (values.ContainsKey ("ttl_hex") ? values["ttl_hex"] : null, "Edit bytes", "значение ttl_hex = `Edit bytes`");
+            Check (stringsText.Contains ("ЗАГОЛОВОК ДИАЛОГА — ЛИТЕРАЛЬНАЯ СТРОКА"),
+                   "в strings.xml зафиксирована ловушка: заголовок диалога — литерал, не SetMessage");
+            Check (stringsText.Contains ("ВЫСОТА СОБСТВЕННОГО `View` В ДИАЛОГЕ — ЯВНАЯ"),
+                   "в strings.xml зафиксирована ловушка: высота View в диалоге задаётся явно");
+
+            // ---- (5) csproj: по-прежнему без пакетов и без ручных Compile-правок ----
+            string androidCsproj = File.ReadAllText (csprojPath);
+            Check (!androidCsproj.Contains ("<PackageReference"), "в NBTExplorer.Android.csproj по-прежнему нет PackageReference");
+            Check (!androidCsproj.Contains ("HexView"), "HexView.cs попадает в APK glob'ом SDK — правка csproj не потребовалась");
+            Check (!androidCsproj.Contains ("<Compile Include"), "в csproj нет ручных Compile Include (иначе новый файл можно было бы забыть)");
+
+            // ---- (6) HexView реально лежит в каталоге проекта (то есть попадает в APK) ----
+            string[] others = Directory.GetFiles (dir, "*.cs", SearchOption.TopDirectoryOnly);
+            bool viewInProject = false;
+            foreach (string path in others) {
+                if (Path.GetFileName (path) == "HexView.cs")
+                    viewInProject = true;
+            }
+            Check (viewInProject, "HexView.cs лежит в каталоге проекта (собирается тем же glob'ом, что и остальные файлы)");
+            Check (others.Length >= 11, "в каталоге проекта не меньше 11 исходников (добавлен HexView.cs), факт=" + Num (others.Length));
+
+            Console.WriteLine ();
+        }
+
+        // ------------------------------------------------------------------
         //  main
         // ------------------------------------------------------------------
 
@@ -1953,6 +2816,9 @@ namespace S10Probe
                 ModelArrayEndianChecks ();
                 LogLineChecks ();
                 SourceDisciplineChecks ();
+                StatusAndRealCaretChecks ();
+                LayoutChecks ();
+                HexViewDisciplineChecks ();
             } finally {
                 TryDeleteTree (_workDir);
             }

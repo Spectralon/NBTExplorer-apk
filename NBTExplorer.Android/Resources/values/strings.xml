@@ -76,4 +76,48 @@
   <string name="act_repl_clear">clear</string>
   <string name="ttl_rules">Search rules</string>
   <string name="ttl_repl">Replacement tags</string>
+
+  <!--
+    ХEX-РЕДАКТОР МАССИВНЫХ ТЕГОВ (фаза S10b): подписи виртуальной клавиатуры диалога
+    (`AndroidFormHost.PromptHexEditor` + собственный `View` `HexView`).
+    ЗНАЧЕНИЯ — СТРОГО ASCII И БУКВАЛЬНО ТАКИЕ, как заказано смоком: координатор ищет виджеты в
+    `uiautomator dump` по атрибуту `text=`, поэтому любое переформулирование подписи ломает контракт
+    (те же правила, что у панелей S8/S9b-2/S9b-2b). Ровно 24 подписи кнопок + заголовок `ttl_hex`.
+    Ряды кнопок: `left right up down bksp del ins selall`, затем 16 разрядов по 8 в ряд
+    (`0 1 2 3 4 5 6 7` / `8 9 A B C D E F`).
+    ДВЕ ЛОВУШКИ, из-за которых диалог терял содержимое (см. также `MainActivity.EditorListHeight`):
+    1) ЗАГОЛОВОК ДИАЛОГА — ЛИТЕРАЛЬНАЯ СТРОКА В КОДЕ (`SetTitle ("Edit bytes: " + nodeName)`), а не
+       `ttl_hex` через `SetMessage`: во фреймворковом `AlertDialog` заданный `SetMessage` вытесняет
+       часть содержимого (для списков `SetItems` окно остаётся пустым — `AndroidFormHost.PickTagType`),
+       а имя редактируемого узла обязано быть в заголовке, иначе смоук не отличит один тег от другого.
+       `ttl_hex` хранит базовую часть заголовка (`Edit bytes`) как контрольное значение контракта.
+    2) ВЫСОТА СОБСТВЕННОГО `View` В ДИАЛОГЕ — ЯВНАЯ в layout-параметрах: `wrap_content` внутри
+       панели `AlertDialog` даёт нулевую высоту (сетка байт не видна и тапы некуда ставить), поэтому
+       высота считается `HexView.HeightForRows (…)`, а число строк ограничивается половиной экрана.
+  -->
+  <string name="hex_left">left</string>
+  <string name="hex_right">right</string>
+  <string name="hex_up">up</string>
+  <string name="hex_down">down</string>
+  <string name="hex_bksp">bksp</string>
+  <string name="hex_del">del</string>
+  <string name="hex_ins">ins</string>
+  <string name="hex_selall">selall</string>
+  <string name="hex_0">0</string>
+  <string name="hex_1">1</string>
+  <string name="hex_2">2</string>
+  <string name="hex_3">3</string>
+  <string name="hex_4">4</string>
+  <string name="hex_5">5</string>
+  <string name="hex_6">6</string>
+  <string name="hex_7">7</string>
+  <string name="hex_8">8</string>
+  <string name="hex_9">9</string>
+  <string name="hex_a">A</string>
+  <string name="hex_b">B</string>
+  <string name="hex_c">C</string>
+  <string name="hex_d">D</string>
+  <string name="hex_e">E</string>
+  <string name="hex_f">F</string>
+  <string name="ttl_hex">Edit bytes</string>
 </resources>

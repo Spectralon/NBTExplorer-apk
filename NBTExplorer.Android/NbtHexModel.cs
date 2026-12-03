@@ -19,8 +19,13 @@ namespace NBTExplorer.Android
     //   1) текстовый кодек массивного тега — перенесён из `AndroidFormHost` (фаза S8) БЕЗ изменения
     //      поведения: тот же канонический вывод, те же тексты ошибок, те же правила разбора;
     //   2) `HexDocument` — документ hex-редактора (буфер + каретка + выделение + режимы ввода),
-    //      которым в фазе S10b будет управлять собственный `View`; сам `View` здесь НЕ реализуется;
-    //   3) арифметика представления (строки по 16 байт) — без какой-либо отрисовки.
+    //      которым в фазе S10b управляет собственный `View`; сам `View` здесь НЕ реализуется;
+    //   3) арифметика представления (строки по 16 байт) — без какой-либо отрисовки;
+    //   4) ФАЗА S10b: `HexLayout` + `RectI` — ЧИСТЫЕ int-метрики сетки (прямоугольники ячеек,
+    //      попадание касания в байт, прокрутка окна). Вся геометрия живёт ЗДЕСЬ, чтобы хит-тестинг
+    //      и арифметика строки проверялись headless-зондом; `HexView` рисует и только транслирует
+    //      касания/клавиши в вызовы `HexLayout`/`HexDocument`;
+    //   5) ФАЗА S10b: `FormatStatus` — статусная строка диалога (смоук-контракт по составу полей).
     //
     // ВСЕ ВЫЧИСЛЕНИЯ детерминированы: форматирование идёт через CultureInfo.InvariantCulture, культура
     // процесса на результат не влияет.
@@ -555,6 +560,379 @@ namespace NBTExplorer.Android
                     return min;
 
                 return (value > max) ? max : value;
+            }
+        }
+
+        // ============================================================
+        //  4. Статусная строка формы hex-редактора (СМОУК-КОНТРАКТ фазы S10b)
+        // ============================================================
+        //
+        // Эталонный формат (ТЗ фазы S10b): ровно один пробел-разделитель между полями, числа БЕЗ
+        // разделителей разрядов (инвариантная культура), режим — `ins` при Overwrite == false и `ovr`
+        // при Overwrite == true:
+        //
+        //     len=<N> per=<P> caret=<I> row=<R> col=<C> sel=<S> mode=<ins|ovr>
+        //
+        // `row`/`col` берутся из арифметики представления (CaretRow/CaretColumn того же документа),
+        // поэтому статус и геометрия сетки всегда согласованы. Строка показывается в TextView диалога
+        // и сверяется координатором в `uiautomator dump`, то есть является контрактом, а не косметикой.
+        public const string StatusModeInsert = "ins";
+        public const string StatusModeOverwrite = "ovr";
+
+        public static string FormatStatus (HexDocument doc)
+        {
+            // null-документ трактуется как пустой: формат обязан печататься всегда (статус диалога не
+            // имеет права показать пустую строку или упасть исключением)
+            if (doc == null)
+                doc = new HexDocument (null, 1);
+
+            StringBuilder sb = new StringBuilder ();
+
+            sb.Append ("len=").Append (Num (doc.Length));
+            sb.Append (" per=").Append (Num (doc.BytesPerElement));
+            sb.Append (" caret=").Append (Num (doc.Caret));
+            sb.Append (" row=").Append (Num (doc.CaretRow));
+            sb.Append (" col=").Append (Num (doc.CaretColumn));
+            sb.Append (" sel=").Append (Num (doc.SelectionLength));
+            sb.Append (" mode=").Append (doc.Overwrite ? StatusModeOverwrite : StatusModeInsert);
+
+            return sb.ToString ();
+        }
+
+        // Число для статусной строки: инвариантная культура, никаких разделителей разрядов.
+        private static string Num (int value)
+        {
+            return value.ToString (CultureInfo.InvariantCulture);
+        }
+
+        // ============================================================
+        //  5. Метрики представления (фаза S10b): собственный прямоугольник и сетка hex-редактора
+        // ============================================================
+        //
+        // ПРЯМОУГОЛЬНИК — свой `RectI` из четырёх int: платформенный `Rect` в net8.0-flavor'е зонда
+        // недоступен (чистота слоя — шапка файла), а копировать платформенный тип незачем:
+        // координаты всё равно int-овые.
+        //
+        // СХЕМА (координаты вью, ось Y вниз; `P` = Padding):
+        //
+        //   x:  P .................. P+OffsetW ......... HexRight ...... HexRight+P ......... AsciiRight
+        //       |  внешние отступы  |  колонка offset   | 16 ячеек hex  |     зазор P        |  ASCII 16 |
+        //   y:  RowTop (TopRow) = P; далее строки идут друг за другом без зазоров.
+        //
+        // ПРАВИЛА ГЕОМЕТРИИ (их же фиксирует зонд — любое изменение ломает и отрисовку, и хит-тест):
+        //   1) нормализация параметров: CellW/CellH не меньше 1, OffsetW/AsciiW/Padding/ViewW/ViewH/
+        //      ByteLength не меньше 0 (иначе деление на ноль и отрицательные прямоугольники);
+        //   2) `RowTop (row) = Padding + (row - TopRow) * CellH`: координаты ОТНОСИТЕЛЬНО окна
+        //      прокрутки, поэтому строки выше `TopRow` дают отрицательный `Top` (они не рисуются);
+        //   3) интервалы строк и ячеек ПОЛУОТКРЫТЫЕ и БЕЗ ЗАЗОРОВ: `RowTop (r+1)` относится к строке
+        //      r+1, `CellLeft (c+1)` — к колонке c+1; между строками/ячейками пустых полос нет, и
+        //      «межстрочная граница» трактуется в пользу нижней (правой) ячейки;
+        //   4) `VisibleRows = (ViewH - 2*Padding) / CellH` (целочисленное деление, не меньше 0):
+        //      рисуются и попадают под касание только строки [TopRow, TopRow + VisibleRows); при
+        //      НЕнулевой высоте окна `VisibleRows` мог обнулиться, поэтому `RowAt`/`ClampTopRow`
+        //      трактуют такое окно как ОДНОСТРОЧНОЕ (каретка не должна теряться из вида);
+        //   5) `ByteIndexAt` возвращает РЕАЛЬНЫЙ байт: -1 для offset-колонки, ASCII-колонки, отступов,
+        //      точки выше/ниже окна просмотра, строки ниже последней строки контента и для ячеек
+        //      «хвоста» неполной последней строки (байта там нет);
+        //   6) `ClampTopRow (desired, caretRow)` — кламп верха окна в [0, MaxTopRow] с ОБЯЗАТЕЛЬНЫМ
+        //      удержанием строки каретки в окне (навигация и касания автоскроллят нужную строку).
+        internal struct RectI
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+
+            public RectI (int left, int top, int right, int bottom)
+            {
+                Left = left;
+                Top = top;
+                Right = right;
+                Bottom = bottom;
+            }
+
+            public int Width {
+                get { return Right - Left; }
+            }
+
+            public int Height {
+                get { return Bottom - Top; }
+            }
+
+            // Полуоткрытый интервал [Left, Right) x [Top, Bottom) — ровно те же границы, что у
+            // `ByteIndexAt` (прямоугольник и хит-тест не могут разойтись).
+            public bool Contains (int x, int y)
+            {
+                return x >= Left && y >= Top && x < Right && y < Bottom;
+            }
+        }
+
+        internal sealed class HexLayout
+        {
+            // Та же константа, что у текстового кодека и арифметики строк: переопределения «16» нет.
+            public const int BytesPerRow = NbtHexModel.BytesPerRow;
+
+            private readonly int _cellW;
+            private readonly int _cellH;
+            private readonly int _offsetW;
+            private readonly int _asciiW;
+            private readonly int _padding;
+            private int _viewW;
+            private int _viewH;
+            private int _byteLength;
+            private int _visibleRows;
+            private int _topRow;
+
+            public HexLayout (int cellW, int cellH, int offsetW, int asciiW, int padding,
+                              int viewW, int viewH, int byteLength)
+                : this (cellW, cellH, offsetW, asciiW, padding, viewW, viewH, byteLength, 0)
+            { }
+
+            public HexLayout (int cellW, int cellH, int offsetW, int asciiW, int padding,
+                              int viewW, int viewH, int byteLength, int topRow)
+            {
+                _cellW = Floor (cellW, 1);
+                _cellH = Floor (cellH, 1);
+                _offsetW = Floor (offsetW, 0);
+                _asciiW = Floor (asciiW, 0);
+                _padding = Floor (padding, 0);
+
+                _viewW = 0;
+                _viewH = 0;
+                _visibleRows = 0;
+                SetViewport (viewW, viewH);
+
+                _byteLength = Floor (byteLength, 0);
+                _topRow = ClampTop (topRow);
+            }
+
+            // ---- параметры (после нормализации) ----
+
+            public int CellW {
+                get { return _cellW; }
+            }
+
+            public int CellH {
+                get { return _cellH; }
+            }
+
+            public int OffsetW {
+                get { return _offsetW; }
+            }
+
+            public int AsciiW {
+                get { return _asciiW; }
+            }
+
+            public int Padding {
+                get { return _padding; }
+            }
+
+            public int ViewW {
+                get { return _viewW; }
+            }
+
+            public int ViewH {
+                get { return _viewH; }
+            }
+
+            // Полных строк, помещающихся ВНУТРИ отступов; при высоте меньше двух отступов — 0
+            // (рисовать нечего, но `ClampTopRow` такое окно трактует как однострочное).
+            public int VisibleRows {
+                get { return _visibleRows; }
+            }
+
+            // Верх окна просмотра: кламбуется в [0, MaxTopRow] (см. `ClampTopRow` для версии с кареткой).
+            public int TopRow {
+                get { return _topRow; }
+                set { _topRow = ClampTop (value); }
+            }
+
+            // Длина байтового буфера, под который построена сетка (обычно HexDocument.Length).
+            public int ByteLength {
+                get { return _byteLength; }
+                set {
+                    _byteLength = Floor (value, 0);
+
+                    // контент мог сократиться: верх окна обязан вернуться в допустимый диапазон
+                    _topRow = ClampTop (_topRow);
+                }
+            }
+
+            // ---- границы колонок ----
+
+            public int ContentTop {
+                get { return _padding; }
+            }
+
+            public int HexLeft {
+                get { return _padding + _offsetW; }
+            }
+
+            public int HexRight {
+                get { return HexLeft + BytesPerRow * _cellW; }
+            }
+
+            // Между hex-областью и ASCII-колонкой — такой же зазор, что и внешние отступы.
+            public int AsciiLeft {
+                get { return HexRight + _padding; }
+            }
+
+            public int AsciiRight {
+                get { return AsciiLeft + _asciiW; }
+            }
+
+            public int AsciiCellW {
+                get { return _asciiW / BytesPerRow; }
+            }
+
+            // ---- строки/колонки в координатах вью ----
+
+            public int RowTop (int row)
+            {
+                return _padding + (row - _topRow) * _cellH;
+            }
+
+            public int RowBottom (int row)
+            {
+                return RowTop (row) + _cellH;
+            }
+
+            public int CellLeft (int col)
+            {
+                return HexLeft + col * _cellW;
+            }
+
+            public int AsciiCellLeft (int col)
+            {
+                return AsciiLeft + col * AsciiCellW;
+            }
+
+            // Прямоугольник ячейки байта в координатах вью: строка = RowIndexOf (без клампа по
+            // документу), колонка = остаток от деления. Для отрицательного индекса — пустой
+            // прямоугольник в нулевых координатах (отрисовка обязана его пропустить).
+            public RectI CellRect (int byteIndex)
+            {
+                if (byteIndex < 0)
+                    return new RectI (0, 0, 0, 0);
+
+                int row = NbtHexModel.RowIndexOf (byteIndex);
+                int left = CellLeft (byteIndex % BytesPerRow);
+                int top = RowTop (row);
+
+                return new RectI (left, top, left + _cellW, top + _cellH);
+            }
+
+            public RectI OffsetRect (int row)
+            {
+                int top = RowTop (row);
+
+                return new RectI (_padding, top, _padding + _offsetW, top + _cellH);
+            }
+
+            public RectI AsciiRect (int row)
+            {
+                int top = RowTop (row);
+
+                return new RectI (AsciiLeft, top, AsciiRight, top + _cellH);
+            }
+
+            // ---- размеры контента и прокрутка ----
+
+            public int TotalRows {
+                get { return NbtHexModel.RowCount (_byteLength); }
+            }
+
+            // Высота ВСЕГО контента (без отступов): число строк * высоту ячейки.
+            public int ContentHeight {
+                get { return TotalRows * _cellH; }
+            }
+
+            // Самый нижний допустимый верх окна. При окне не меньше контента — 0.
+            public int MaxTopRow {
+                get {
+                    int max = TotalRows - VisibleRowsOrOne ();
+
+                    return max < 0 ? 0 : max;
+                }
+            }
+
+            // Новый верх окна при прокрутке: `desired` — желаемый верх, `caretRow` — строка каретки,
+            // которую ОБЯЗАНО быть видно (иначе каретка уедет за пределы экрана).
+            public int ClampTopRow (int desiredTopRow, int caretRow)
+            {
+                int top = ClampTop (desiredTopRow);
+                int visible = VisibleRowsOrOne ();
+
+                if (caretRow < top)
+                    return ClampTop (caretRow);
+
+                if (caretRow > top + visible - 1)
+                    return ClampTop (caretRow - visible + 1);
+
+                return top;
+            }
+
+            // Размер окна вью: пересчитывает VisibleRows и возвращает верх окна в допустимый диапазон
+            // (высота могла стать меньше, чем раньше).
+            public void SetViewport (int viewW, int viewH)
+            {
+                _viewW = Floor (viewW, 0);
+                _viewH = Floor (viewH, 0);
+
+                int inner = _viewH - 2 * _padding;
+                if (inner < 0)
+                    inner = 0;
+
+                _visibleRows = inner / _cellH;
+                _topRow = ClampTop (_topRow);
+            }
+
+            // Строка, соответствующая точке по Y (или -1: выше контента, ниже окна просмотра).
+            // Строки за последней реальной строкой тоже дадут -1 — см. ByteIndexAt.
+            public int RowAt (int py)
+            {
+                if (py < _padding)
+                    return -1;
+
+                int inner = py - _padding;
+                if (inner >= VisibleRowsOrOne () * _cellH)
+                    return -1;
+
+                return _topRow + inner / _cellH;
+            }
+
+            // Байт под точкой (px, py) в координатах вью, или -1, если байта там нет (см. правило 5).
+            public int ByteIndexAt (int px, int py)
+            {
+                if (px < HexLeft || px >= HexRight)
+                    return -1;
+
+                int row = RowAt (py);
+                if (row < 0 || row >= TotalRows)
+                    return -1;
+
+                int col = (px - HexLeft) / _cellW;
+                int index = NbtHexModel.PositionOf (row, col);
+
+                return (index >= _byteLength) ? -1 : index;
+            }
+
+            private int VisibleRowsOrOne ()
+            {
+                return _visibleRows < 1 ? 1 : _visibleRows;
+            }
+
+            private int ClampTop (int topRow)
+            {
+                int max = MaxTopRow;
+
+                return (topRow < 0) ? 0 : ((topRow > max) ? max : topRow);
+            }
+
+            private static int Floor (int value, int minimum)
+            {
+                return (value < minimum) ? minimum : value;
             }
         }
     }

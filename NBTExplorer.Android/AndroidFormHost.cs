@@ -39,6 +39,10 @@ namespace NBTExplorer.Android
     // (Android на destroy сам не вызывает наши слушатели, он лишь пишет WindowLeaked).
     internal sealed class AndroidFormHost
     {
+        // id кнопки OK во фреймворковом AlertDialog (Java DialogInterface.BUTTON_POSITIVE = -1):
+        // нужен, чтобы перезаписать OnClickListener кнопки ряда после Show () — см. Gate.AfterShown.
+        private const int ButtonPositiveId = -1;
+
         private const string ButtonOk = "OK";
         private const string ButtonCancel = "Cancel";
 
@@ -291,16 +295,18 @@ namespace NBTExplorer.Android
 
         // Массивные теги (TAG_Byte_Array / TAG_Short_Array / TAG_Int_Array / TAG_Long_Array).
         //
-        // ВРЕМЕННЫЙ ПУТЬ ФАЗЫ S8 (поведение сохранено один-в-один): полноценного hex-редактора
-        // (собственный `View`, как планируется в report.md §3) ещё нет — здесь рабочий, но простой
-        // редактор: каноничный текст «по одному байту в 16-ричной форме, через пробел» (по 16 байт на
-        // строку) в многострочном EditText. Размер может меняться — легаси `EditByteHexValue`
-        // (TagDataNode.cs:343-364) присваивает `data.Data` целиком, в том числе с другой длиной.
+        // ФАЗА S10b: интерактивный режим ведёт СОБСТВЕННЫЙ `HexView` (фреймворковый `Android.Views.View`,
+        // БЕЗ AndroidX/`EditText`/`RecyclerView`) поверх чистого слоя `NbtHexModel` (документ + метрики
+        // сетки). Правка — прямая, на уровне байта: каретка, выделение, недождданный разряд,
+        // insert-vs-overwrite; состояние для логов и для статуса диалога берётся из того же документа.
         //
-        // ФАЗА S10a: сам текстовый кодекс, тексты ошибок и валидация размера переехали в ЧИСТЫЙ слой
-        // `NbtHexModel.cs` (его же компилирует desktop-зонд `scripts\verify\s10probe`), а правка
-        // описывается документом `NbtHexModel.HexDocument` — в фазе S10b этим документом начнёт
-        // управлять собственный `View`, ветки отказа и повторов формы при этом остаются прежними.
+        // АВТО-РЕЖИМ (`nbte-act`) ОСТАЁТСЯ ТЕКСТОВЫМ: скриптовый вход проверен на устройстве фазой S10a
+        // (тапы по диалогу в скриптовом прогоне невозможны), и его поведение — те же сообщения, те же
+        // ветки `AllowFormRetry`/`LastOutcome`, та же валидация — менять нельзя.
+        //
+        // РАЗМЕР может меняться: легаси `EditByteHexValue` (TagDataNode.cs:343-364) присваивает
+        // `data.Data` целиком, в том числе с другой длиной; для `per` = 2/4/8 модель молча отрезает
+        // неполный «хвост» (TagDataNode.cs:383/413/447), поэтому кратность проверяется ДО присваивания.
         private bool EditByteArrayHandler (ByteArrayFormData data)
         {
             if (data == null) {
@@ -315,16 +321,59 @@ namespace NBTExplorer.Android
             int per = NbtHexModel.NormalizeElementSize (data.BytesPerElement);
             NbtHexModel.HexDocument doc = new NbtHexModel.HexDocument (data.Data, per);
 
-            // ДОКУМЕНТ ПОЗИЦИОНИРУЕТСЯ В КОНЕЦ: у текстового пути каретки нет, и именно так
-            // обеспечиваются честные `caret=` = Length и `sel=` = 0 на ВСЕХ ветках завершения
-            // (ok — после ReplaceAll, cancel/fail — без правки). См. формат в `NbtProbeLog`.
-            doc.SetCaret (doc.Length);
-
             if (data.Data == null) {
                 LastOutcome = "fail";
                 LogHexForm (data.NodeName, doc, "fail");
                 return false;
             }
+
+            // ---------------- АВТО-РЕЖИМ: ТЕКСТОВЫЙ путь (проверен смоком S10a) ----------------
+            if (_auto != null)
+                return EditBytesTextPath (data, doc, per);
+
+            // ---------------- ИНТЕРАКТИВ: собственный View ----------------
+            //
+            // ПОТОК: `doc` мутируется с UI-потока (тапы по сетке и кнопкам диалога), а РАБОЧИЙ поток
+            // в это время стоит на `Gate.Waiter` внутри `RunDialog`. Happens-Before даёт сам гейт:
+            // `Accept`/`Cancel` пишут исход под `lock (g)` и затем `Waiter.Set ()`, а рабочий поток
+            // читает документ уже ПОСЛЕ `Waiter.Wait ()` — то есть все правки видны и упорядочены.
+            // `doc` — отдельный объект, НЕ `DataNode`, поэтому модель (`data.Data`) по-прежнему
+            // мутируется только рабочим потоком и только после закрытия диалога.
+            string nodeName = string.IsNullOrEmpty (data.NodeName) ? "tag" : data.NodeName;
+            string title = "Edit bytes: " + nodeName;
+
+            bool accepted;
+            if (!PromptHexEditor (title, doc, out accepted)) {
+                // диалог вообще не показался (activity мертва либо вызов с UI-потока) — тот же
+                // отказ, что у остальных делегатов: модель не тронута, HEX-строка с result=fail
+                LogHexForm (data.NodeName, doc, "fail");
+                return false;
+            }
+
+            if (!accepted) {
+                // пользователь закрыл окно (Cancel / «назад» / `Abandon()` из OnDestroy):
+                // каретка и выделение остаются такими, как их оставил пользователь
+                LogHexForm (data.NodeName, doc, "cancel");
+                return false;
+            }
+
+            data.Data = doc.ToArray ();
+            LastOutcome = "ok";
+
+            // РЕАЛЬНЫЕ `caret=`/`sel=` из документа на момент закрытия (см. LogHexForm)
+            LogHexForm (data.NodeName, doc, "ok");
+            return true;
+        }
+
+        // ТЕКСТОВЫЙ путь правки массивного тега: многострочный EditText с каноничным hex-текстом.
+        // Используется ТОЛЬКО в режиме авто-ответа (`nbte-act`) — поведение, сообщения и ветки
+        // фазы S8/S10a сохранены один-в-один, потому что на них завязан смоук скриптового входа.
+        private bool EditBytesTextPath (ByteArrayFormData data, NbtHexModel.HexDocument doc, int per)
+        {
+            // ДОКУМЕНТ ПОЗИЦИОНИРУЕТСЯ В КОНЕЦ: у текстового пути каретки нет, и именно так
+            // обеспечиваются честные `caret=` = Length и `sel=` = 0 на ВСЕХ ветках завершения
+            // текстового пути (ok — после ReplaceAll, cancel/fail — без правки).
+            doc.SetCaret (doc.Length);
 
             string text = NbtHexModel.FormatHex (data.Data);
 
@@ -384,10 +433,11 @@ namespace NBTExplorer.Android
         // РОВНО ОДНА печатаемая строка HEX-формата на завершение формы (печататель и эталонный
         // регэксп — `NbtProbeLog.Hex`/`NbtProbeLog.HexRx`; формат описан в том же файле).
         //
-        // `caret=`/`sel=` — честное состояние hex-документа на момент закрытия: у ТЕКСТОВОГО пути
-        // каретки нет вовсе, поэтому каретка стоит в конце документа (так ставит её
-        // `HexDocument.ReplaceAll`), а выделение пусто. В фазе S10b, когда правкой будет управлять
-        // собственный `View`, в эти же поля попадут РЕАЛЬНЫЕ каретка и выделение — формат не изменится.
+        // `caret=`/`sel=` — честное состояние hex-документа на момент закрытия: в ИНТЕРАКТИВНОМ пути
+        // (собственный `View`, фаза S10b) это РЕАЛЬНЫЕ каретка и длина выделения, оставленные
+        // пользовательским жестом/клавишами; в ТЕКСТОВОМ пути (авто-режим `nbte-act`) каретки нет
+        // вовсе, поэтому `caret=` = `bytes=` (конец документа), `sel=` = 0 — их обеспечивает
+        // `doc.SetCaret (doc.Length)` + `HexDocument.ReplaceAll`. Формат и регэксп при этом ОДИН.
         private static void LogHexForm (string nodeName, NbtHexModel.HexDocument doc, string result)
         {
             NbtProbeLog.Hex (nodeName, doc.Length, doc.BytesPerElement, doc.Caret, doc.SelectionLength, result);
@@ -463,20 +513,10 @@ namespace NBTExplorer.Android
         // прийти и с UI-потока (Expand/Collapse), а рабочий поток блокировать нечем.
         private void MessageBoxHandler (string message)
         {
-            string text = message ?? "";
-
-            try {
-                _owner.RunOnUiThread (delegate {
-                    if (IsActivityDead ())
-                        return;
-
-                    Toast toast = Toast.MakeText (_owner, text, ToastLength.Long);
-                    if (toast != null)
-                        toast.Show ();
-                });
-            } catch (Exception e) {
-                NbtProbeLog.Failure ("toast", e.GetType ().Name + ": " + e.Message);
-            }
+            // тот же non-blocking Toast, что и заметка валидации в hex-диалоге (см. `ToastNote`):
+            // блокирующий диалог здесь невозможен — вызов мог прийти и с UI-потока (Expand/Collapse),
+            // а рабочий поток на этом пути вообще не заблокирован
+            ToastNote (message);
         }
 
         // ============================================================
@@ -559,6 +599,14 @@ namespace NBTExplorer.Android
             public bool Accepted;
             public string Value;
             public string SecondValue;
+
+            // Хук, выполняемый на UI-потоке СРАЗУ после `dialog.Show ()` — в том же posted-действии,
+            // что и сам показ. Нужен hex-диалогу, чтобы перезаписать OnClickListener кнопки OK:
+            // фреймворковый ButtonHandler у AlertDialog снимает окно после ЛЮБОГО клика по кнопке
+            // ряда, а при отказе валидации окно обязано остаться открытым (повтор — путь десктопной
+            // формы). Момент выбора безопасен: Show () только публикует окно, а ввод придёт в Looper
+            // уже после того, как это действие (вместе с хуком) выполнится.
+            public Action<AlertDialog> AfterShown;
         }
 
         // 1 = принято (OK / пункт списка), 0 = отменено (Cancel/back/off/touch-outside),
@@ -613,6 +661,17 @@ namespace NBTExplorer.Android
                             g.Dialog = null;
                             NbtProbeLog.Failure ("form-dialog", "show: " + e.GetType ().Name + ": " + e.Message);
                             Cancel (g);
+                            return;
+                        }
+
+                        // хук после показа (см. Gate.AfterShown); его сбой диалог НЕ отменяет: исход
+                        // всё равно проставят штатные обработчики кнопки, «назад» и закрытия
+                        if (g.AfterShown != null) {
+                            try {
+                                g.AfterShown (dialog);
+                            } catch (Exception e) {
+                                NbtProbeLog.Failure ("form-dialog", "after-show: " + e.GetType ().Name + ": " + e.Message);
+                            }
                         }
                     });
                 } catch (Exception e) {
@@ -749,6 +808,248 @@ namespace NBTExplorer.Android
             builder.SetOnCancelListener (new CancelWatcher (g));
             builder.SetOnDismissListener (new DismissWatcher (g));
             return builder;
+        }
+
+        // ============================================================
+        //  Hex-редактор массивного тега (фаза S10b): собственный View
+        // ============================================================
+        //
+        // Диалог построен на ТОЙ ЖЕ блокирующей машинерии, что и остальные формы (`RunDialog` +
+        // `Gate` + `RunOnUiThread` + guard `IsOnUiThread` + `Abandon()`): рабочий поток стоит на
+        // гейте, UI-поток крутит Looper и обрабатывает тапы по сетке и кнопкам.
+        //
+        // СОСТОЯНИЕ ПРАВКИ — ОДИН ОБЪЕКТ: `NbtHexModel.HexDocument`, переданный из делегата. Диалог
+        // ничего не «возвращает текстом»; `HexView` мутирует документ с UI-потока, а рабочий поток
+        // читает его только после снятия гейта (`Accept`/`Cancel` пишут исход под `lock (g)` и затем
+        // `Waiter.Set ()`, рабочий поток продолжает работу после `Waiter.Wait ()`) — это и есть
+        // happens-before для всех правок. Документ НЕ является `DataNode`, поэтому модель
+        // (`data.Data`) по-прежнему мутируется только рабочим потоком.
+        private bool PromptHexEditor (string title, NbtHexModel.HexDocument doc, out bool accepted)
+        {
+            accepted = false;
+
+            // виджеты создаются на UI-потоке внутри build(); замыкания ссылаются на них через эти
+            // переменные, поэтому вне build() они обязаны остаться непрочитанными
+            TextView status = null;
+            HexView view = null;
+
+            Gate g = new Gate ();
+            g.Title = title;
+
+            int outcome = RunDialog (g, delegate {
+                status = new TextView (_owner);
+                status.SetTextSize (ComplexUnitType.Sp, 11f);
+                status.SetSingleLine (false);
+
+                view = new HexView (_owner, doc);
+
+                // статус диалога — тот же формат, что сверяет смоук (`uiautomator dump`), и те же
+                // числа, что потом уходят в HEX-строку: расхождение возможно только через слой
+                view.StateChanged += delegate { status.Text = NbtHexModel.FormatStatus (doc); };
+                status.Text = NbtHexModel.FormatStatus (doc);
+
+                LinearLayout column = new LinearLayout (_owner);
+                column.Orientation = Orientation.Vertical;
+                column.SetPadding (16 * _dp, 6 * _dp, 16 * _dp, 6 * _dp);
+
+                column.AddView (status, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                      ViewGroup.LayoutParams.WrapContent));
+
+                // ВЫСОТА СОБСТВЕННОГО View — ЯВНАЯ: wrap_content внутри панели AlertDialog даёт
+                // нулевую высоту (тот же класс ловушки, что у ListView в MainActivity.EditorListHeight),
+                // и сетка байт исчезает вместе с хит-тестом тапов.
+                column.AddView (view, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                   HexViewHeightPx (view)));
+
+                AddHexNavigationRow (column, view);
+                AddHexDigitRows (column, view);
+
+                AlertDialog.Builder builder = new AlertDialog.Builder (_owner);
+
+                // ЗАГОЛОВОК — ЛИТЕРАЛЬНАЯ СТРОКА (`SetTitle`), БЕЗ `SetMessage`: во фреймворковом
+                // AlertDialog заданный SetMessage вытесняет часть содержимого окна (для списков —
+                // целиком, см. PickTagType), а имя редактируемого узла — часть смоук-контракта.
+                if (!string.IsNullOrEmpty (g.Title))
+                    builder.SetTitle (g.Title);
+
+                builder.SetView (column);
+                builder.SetNegativeButton (ButtonCancel, delegate { Cancel (g); });
+                builder.SetPositiveButton (ButtonOk, delegate { AcceptHexEdit (g, doc, status); });
+                builder.SetOnCancelListener (new CancelWatcher (g));
+                builder.SetOnDismissListener (new DismissWatcher (g));
+
+                // Кнопка OK обязана УМЕТЬ НЕ ЗАКРЫВАТЬ диалог (повтор при отказе валидации — путь
+                // десктопной формы). Фреймворковый ButtonHandler AlertDialog снимает окно после
+                // ЛЮБОГО клика по кнопке ряда, поэтому сразу после Show() обработчик кнопки
+                // перезаписывается нашим: `Click +=` ставит наш OnClickListener и снимает фреймворковый.
+                g.AfterShown = delegate (AlertDialog dialog) {
+                    // Java-идентификатор кнопки ряда: DialogInterface.BUTTON_POSITIVE == -1. В привязке Mono.Android 34
+                    // константа помечена устаревшей (CS0619), а `GetButton` доступен только в int-перегрузке,
+                    // поэтому значение фиксруется буквально — тот же id, что использует фреймворк внутри.
+                    Button ok = dialog.GetButton (ButtonPositiveId);
+
+                    if (ok == null) {
+                        // диалог остаётся работоспособным: OK продолжит работать через обработчик
+                        // Builder (с закрытием окна при отказе — хуже, но не смертельно)
+                        NbtProbeLog.Failure ("form-dialog", "hex editor OK button not found");
+                        return;
+                    }
+
+                    ok.Click += delegate { AcceptHexEdit (g, doc, status); };
+                };
+
+                return builder;
+            });
+
+            // Исходы РАЗНОСИМ ЯВНО: возвращаемое значение — факт, что окно вообще показалось
+            // (-1 = activity мертва либо делегат пришёл с UI-потока: тогда result=fail),
+            // `accepted` — что пользователь нажал OK и валидация кратности прошла (иначе cancel).
+            accepted = g.Accepted;
+            return outcome >= 0;
+        }
+
+        // OK в hex-диалоге: валидация кратности РАЗМЕРУ ЭЛЕМЕНТА выполняется ДО присваивания, на
+        // UI-потоке. При отказе — в статусный TextView РОВНО текст `NbtHexModel.HexSizeError`,
+        // заметка Toast'ом, диалог НЕ закрывается, `data.Data` не присваивается (повтор разрешён:
+        // так же ведёт себя десктопная форма). При успехе — гейт снимается, и рабочий поток заберёт
+        // `doc.ToArray ()`.
+        private void AcceptHexEdit (Gate g, NbtHexModel.HexDocument doc, TextView status)
+        {
+            if (NbtHexModel.ValidateElementSize (doc.Length, doc.BytesPerElement)) {
+                if (status != null)
+                    status.Text = NbtHexModel.FormatStatus (doc);
+
+                Accept (g, null, null);
+                return;
+            }
+
+            LastFormError = NbtHexModel.HexSizeError;
+
+            if (status != null)
+                status.Text = NbtHexModel.HexSizeError;
+
+            // НЕ ShowNotice: он ждал бы СОБСТВЕННОГО гейта, а вызван с UI-потока — публикация
+            // второго диалога в тот же Looper взаимно заблокировала бы его с уже ждущим hex-диалогом.
+            ToastNote (NbtHexModel.HexSizeError);
+        }
+
+        // Ряд навигации hex-клавиатуры: каретка, удаление, режим ввода, выделение всего.
+        private void AddHexNavigationRow (LinearLayout column, HexView view)
+        {
+            LinearLayout row = new LinearLayout (_owner);
+            row.Orientation = Orientation.Horizontal;
+
+            MakeHexButton (row, Resource.String.hex_left, delegate { view.MoveCaret (-1); });
+            MakeHexButton (row, Resource.String.hex_right, delegate { view.MoveCaret (1); });
+            MakeHexButton (row, Resource.String.hex_up, delegate { view.MoveCaret (-NbtHexModel.BytesPerRow); });
+            MakeHexButton (row, Resource.String.hex_down, delegate { view.MoveCaret (NbtHexModel.BytesPerRow); });
+            MakeHexButton (row, Resource.String.hex_bksp, delegate { view.Backspace (); });
+            MakeHexButton (row, Resource.String.hex_del, delegate { view.Delete (); });
+            MakeHexButton (row, Resource.String.hex_ins, delegate { view.ToggleOverwrite (); });
+            MakeHexButton (row, Resource.String.hex_selall, delegate { view.SelectAll (); });
+
+            column.AddView (row, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                               ViewGroup.LayoutParams.WrapContent));
+        }
+
+        // 16 кнопок разрядов по 8 в ряд: `0..7`, затем `8 9 A B C D E F` (порядок подписей совпадает
+        // с порядком в strings.xml — контракт `uiautomator dump`).
+        private void AddHexDigitRows (LinearLayout column, HexView view)
+        {
+            AddHexDigitRow (column, view,
+                            new int[] {
+                                Resource.String.hex_0, Resource.String.hex_1, Resource.String.hex_2, Resource.String.hex_3,
+                                Resource.String.hex_4, Resource.String.hex_5, Resource.String.hex_6, Resource.String.hex_7,
+                            },
+                            new char[] { '0', '1', '2', '3', '4', '5', '6', '7' });
+
+            AddHexDigitRow (column, view,
+                            new int[] {
+                                Resource.String.hex_8, Resource.String.hex_9,
+                                Resource.String.hex_a, Resource.String.hex_b, Resource.String.hex_c,
+                                Resource.String.hex_d, Resource.String.hex_e, Resource.String.hex_f,
+                            },
+                            new char[] { '8', '9', 'A', 'B', 'C', 'D', 'E', 'F' });
+        }
+
+        private void AddHexDigitRow (LinearLayout column, HexView view, int[] labels, char[] digits)
+        {
+            LinearLayout row = new LinearLayout (_owner);
+            row.Orientation = Orientation.Horizontal;
+
+            for (int i = 0; i < labels.Length && i < digits.Length; i++) {
+                // копия переменного цикла в локальную: обработчик обязан увидеть СВОЙ разряд,
+                // а не значение после последней итерации
+                char digit = digits[i];
+                int label = labels[i];
+
+                MakeHexButton (row, label, delegate { view.TypeNibble (digit); });
+            }
+
+            column.AddView (row, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                               ViewGroup.LayoutParams.WrapContent));
+        }
+
+        // Кнопка ряда hex-клавиатуры — тот же compact-стиль, что `MakeDialogButton` в MainActivity
+        // (11 sp, `SetMinWidth (0)`, отступ 2 dp, вес 1): 8 кнопок в ряд на узком экране иначе не
+        // помещаются, а обрезка по ширине НЕ меняет `text=` в дампе.
+        private Button MakeHexButton (LinearLayout row, int labelRes, Action handler)
+        {
+            Button button = new Button (_owner);
+            button.Text = _owner.GetString (labelRes);
+            button.SetTextSize (ComplexUnitType.Sp, 11f);
+            button.SetSingleLine (true);
+            button.SetMinWidth (0);
+            button.SetPadding (2 * _dp, button.PaddingTop, 2 * _dp, button.PaddingBottom);
+            button.Click += delegate { handler (); };
+
+            row.AddView (button, new LinearLayout.LayoutParams (0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            return button;
+        }
+
+        // Явная высота `HexView` в диалоге: сколько строк сетки влезает. Верхняя граница — треть
+        // экрана (иначе ряды кнопок и кнопка OK уходят за нижний край окна диалога), нижняя —
+        // `HexView.MinVisibleRows` строк (иначе при тесном экране от сетки нечего было бы рисовать).
+        private int HexViewHeightPx (HexView view)
+        {
+            int wanted = view.HeightForRows (HexView.DefaultVisibleRows);
+
+            try {
+                if (_owner != null && _owner.Resources != null && _owner.Resources.DisplayMetrics != null) {
+                    int cap = _owner.Resources.DisplayMetrics.HeightPixels / 3;
+
+                    if (cap > 0 && wanted > cap)
+                        wanted = cap;
+                }
+            } catch (Exception) {
+                // DisplayMetrics недоступен — остаётся высота по числу строк
+            }
+
+            int min = view.HeightForRows (HexView.MinVisibleRows);
+
+            return (wanted < min) ? min : wanted;
+        }
+
+        // Заметка без блокировки: Toast публикуется в UI-поток и НЕ ждёт своего гейта, поэтому его
+        // можно показывать и из рабочего потока (`MessageBoxHandler`), и из обработчика клика кнопки
+        // уже открытого диалога (`AcceptHexEdit`). `ShowNotice` для второго случая запрещён.
+        private void ToastNote (string message)
+        {
+            string text = message ?? "";
+
+            try {
+                _owner.RunOnUiThread (delegate {
+                    if (IsActivityDead ())
+                        return;
+
+                    Toast toast = Toast.MakeText (_owner, text, ToastLength.Long);
+                    if (toast != null)
+                        toast.Show ();
+                });
+            } catch (Exception e) {
+                NbtProbeLog.Failure ("toast", e.GetType ().Name + ": " + e.Message);
+            }
         }
 
         // Одиночный «понятный» диалог с OK — аналог десктопного `MessageBox.Show` внутри формы

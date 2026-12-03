@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Headless-зонд фазы S10a (вне solution; в сборку продукта не входит): чистый hex-слой
+    Headless-зонд фаз S10a+S10b (вне solution; в сборку продукта не входит): чистый hex-слой
     массивных тегов Android-приложения. Компилирует ПРОИЗВОДЯЩИЕ файлы
     ..\..\..\NBTExplorer.Android\NbtHexModel.cs и ..\..\..\NBTExplorer.Android\NbtProbeLog.cs
     напрямую через <Compile Include>, а не копии алгоритмов (ловушка «проверяется копия, а не
@@ -21,6 +21,17 @@
     регэксп новой logcat-строки HEX-формата (печататель `NbtProbeLog.Hex` и `NbtProbeLog.HexRx`),
     дисциплина исходников (чистота NbtHexModel.cs, переезд
     кодека из AndroidFormHost.cs, отсутствие PackageReference).
+
+    Сегменты S10b: контракт статусной строки диалога `FormatStatus`
+    (`len=… per=… caret=… row=… col=… sel=… mode=ins|ovr`) и РЕАЛЬНЫЕ `caret=`/`sel=` в `NBTE-HEX`;
+    метрики сетки `HexLayout` (прямоугольники ячеек/смещений/ASCII, `ByteIndexAt`, `RowAt`,
+    `ClampTopRow`, прокрутка окна) — они КОМПИЛИРУЮСЯ зондом, потому что `HexLayout` и `RectI`
+    лежат в чистом слое. Сам `HexView.cs` в net8.0-зонд НЕ включается (это Android-слой на
+    `Mono.Android`) и проверяется как ТЕКСТ исходника: ни одного `SetColor`/`GetColor`/`SetARGB`/
+    `ColorSpace` (в привязке Mono.Android 34 `Paint.SetColor (Color)` — это Java `setColor (long)`,
+    падение вью на устройстве, report.md §6), все цвета палитр только хелпером `SetPaintColor`,
+    никаких AndroidX/`RecyclerView`/`EditText`, плюс имена и значения подписей экранной
+    hex-клавиатуры из `Resources/values/strings.xml`.
 
     Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
     <repo>\.tmp\s10work\…; sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
