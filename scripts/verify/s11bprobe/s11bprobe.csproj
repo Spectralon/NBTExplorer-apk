@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S11b (вне solution; в сборку продукта не входит): множественный выбор и
+    пакетное удаление с подтверждением. Групповые семантики перенесены с десктопа один в один
+    (`NBTExplorer\Controllers\NodeTreeController.cs:299-324`, `:996-1000`, `:1053-1065`,
+    `:1067-1094`, `:1096-1117`, `:1119-1165`), десктоп при этом только читается.
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
+    алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs    — ЧИСТЫЙ слой фазы S11b: `NbtSelection`,
+                                                         порт групповых предикатов десктопа, план
+                                                         удаления и канонические тексты подтверждения;
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs  — слой фазы S11a (сверка, что он не затронут);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs      — печататели и эталонные регэкспы: новые
+                                                         `NBTE-SELECT` (состояние), `NBTE-DELCONFIRM`,
+                                                         `NBTE-BATCHDEL`;
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs    — разбор `nbte-act`: шесть новых видов и
+                                                         разыменование путей (`FindByPath` с `Expand`);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs     — настоящий разбор скалярных значений (нужен,
+                                                         чтобы «грязный» документ поднимался штатной
+                                                         правкой модели, а не подделкой флага).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники собирает
+    net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся), поэтому
+    формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается: канон текстов подтверждения удаления (заголовок, единственное и множественное
+    число, инвариантность культуры) плюс доказательство, что на десктопе подтверждения удаления НЕТ
+    вовсе; `NbtSelection` (add/remove/toggle/clear/primary, порядок путей, идемпотентность, счётчик
+    изменений); групповой гейт на НАСТОЯЩЕЙ модели (предикат, пересечение `GroupCapabilities`,
+    `CommonContainer`/`CommonType`/`SufficientCapabilities`), включая отказ при смешивании флага
+    `ElideChildren` и при недостаточных флагах группы (синтетические узлы, унаследованные от
+    `DataNode`, саму модель не правят); `ElideChildren` и план удаления (схлопывание родителя с
+    поддеревом, счётчики, токены отказа); whitelist `nbte-act` (KnownKinds = 18 как эталон s8probe,
+    ConfirmKinds = 3, BatchKinds = 6, AllKinds = 27) и разбор шести новых видов; форматы трёх новых
+    строк ЭТАЛОННЫМИ печатателями (точные строки, группы регэкспов, строгость: чужой `action=`,
+    чужой `result=`, лишние и пропущенные поля, похожие префиксы), санитайз (пробел, перевод строки,
+    пустое значение) и неприкосновенность прежних форматов `NBTE-SELECT`/`NBTE-DELETE` (у второго
+    добавлено лишь значение `cancel`); порядок строк в сценариях (подтверждение ДО строк удаления,
+    сводка ПОСЛЕ, одиночный выбор без сводки); РЕАЛЬНЫЕ удаления на копиях фикстур (три соседних тега
+    `Data`: 36 entries → 33 с перечитыванием файла; родитель+потомок: удаляется ОДИН узел с
+    поддеревом; отказ гейта: не удалено ничего; путь несуществующего тега; тег внутри чанка region и
+    два чанка целиком: 35 → 33); дисциплина исходников (чистота `NbtBatchLogic.cs`, литералы
+    формата только в `NbtProbeLog.cs`, окно `ConfirmDelete` в хосте без печати, `nbte-delconfirm` и
+    точки сброса выбора в `MainActivity.cs`, подсветка набора в `NbtTreeAdapter.cs`, неизменность
+    `strings.xml`); csproj без пакетов и эталонные sha256 `NBTModel.dll` (Release/Debug) —
+    доказательство, что модель не тронута.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s11bwork\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с дефисами по
+    бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` / `RESULT: FAIL (n)`; код возврата =
+    число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s11bprobe</AssemblyName>
+    <RootNamespace>S11BProbe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

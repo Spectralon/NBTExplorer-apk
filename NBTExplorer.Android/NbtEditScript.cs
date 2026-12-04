@@ -80,6 +80,23 @@ namespace NBTExplorer.Android
     //                                        остальных узловых видов, поэтому узел ищется общим
     //                                        `FindByPath` с обычным диагнозом `node not found:`.
     //
+    // ---------- фаза S11b: множественный выбор и пакетное удаление (исполнение — `MainActivity`) ----------
+    //
+    //   selectadd:<nodePath>               — добавить узел в набор выбора (`Path` = канонический путь
+    //                                        `DataNode.NodePath`, как у `delete:`); набор растёт
+    //   selectdel:<nodePath>               — снять узел с набора выбора
+    //   selecttoggle:<nodePath>            — переключить узел в наборе (ровно то же ядро, что у долгого
+    //                                        тапа по строке дерева)
+    //   selectprimary:<nodePath>           — сменить ПЕРВИЧНЫЙ узел, не трогая состав набора (от него
+    //                                        считаются одиночные `Edit`/`Rename`/`Copy`/`Cut`/`Paste`)
+    //   selectclear                        — сбросить набор выбора целиком (полей нет)
+    //   deleteselected                     — удалить ВСЁ, что сейчас в наборе выбора, через общий план
+    //                                        `NbtBatchLogic` (гейт групповых возможностей + схлопывание
+    //                                        детей) и с подтверждением (в скриптовом режиме ответ даёт
+    //                                        авто-режим, `nbte-delconfirm=deny` = отказ). Одиничный
+    //                                        `delete:<nodePath>` — ПРЕЖНЯЯ атомарная операция S8 без
+    //                                        подтверждения; она не тронута.
+    //
     // Текстовое предзаполнение для `touch:`/`setmodified:on:` даёт `EditValueText` (ниже): ровно то
     // же, что показывает форма, но для TAG_Float/TAG_Double — инвариантной культурой (наш разбор
     // инвариантен, report.md §6 S8). Массивные теги и контейнеры НЕ поддерживаются — у них другой
@@ -186,12 +203,25 @@ namespace NBTExplorer.Android
             "confirm", "setmodified", "touch",
         };
 
-        // Полный whitelist `nbte-act` фазы S11a: 18 (S8 + S9b-1) + 3 (S11a) = 21 вид.
+        // Полный whitelist `nbte-act`: 18 (S8 + S9b-1) + 3 (S11a) + 6 (S11b) = 27 видов.
         public static readonly string[] AllKinds = new string[] {
             "edit", "rename", "create", "delete", "copy", "cut", "paste", "save",
             "ruleset", "search", "searchall", "findnext", "replace", "replaceall",
             "repladd", "repldel", "replclear", "delmatch",
             "confirm", "setmodified", "touch",
+            "selectadd", "selectdel", "selecttoggle", "selectprimary", "selectclear", "deleteselected",
+        };
+
+        // ---- фаза S11b: шесть новых видов множественного выбора и пакетного удаления ----
+        //
+        // Список объявлен ОТДЕЛЬНО по той же причине, что и `ConfirmKinds`: `KnownKinds` = 18 —
+        // ЭТАЛОН `s8probe`, его менять нельзя. Виды выбора НЕ ищут узел общим `FindByPath` до
+        // исполнения: у `selectadd:`/`selectdel:`/`selecttoggle:`/`selectprimary:` путь — это узел,
+        // который добавляется в набор (а не узел, над которым выполняется операция), у
+        // `selectclear` и `deleteselected` пути нет вовсе. Исполнитель (`MainActivity`) сам решает,
+        // где и когда разыменовывать путь (для `deleteselected` это делает `NbtBatchLogic`).
+        public static readonly string[] BatchKinds = new string[] {
+            "selectadd", "selectdel", "selecttoggle", "selectprimary", "selectclear", "deleteselected",
         };
 
         public static bool IsKnownKind (string kind)
@@ -220,6 +250,24 @@ namespace NBTExplorer.Android
             string name = kind.Trim ().ToLowerInvariant ();
 
             foreach (string known in ConfirmKinds) {
+                if (known == name)
+                    return true;
+            }
+
+            return false;
+        }
+
+        // Вид относится к подсистеме выбора/пакетного удаления фазы S11b. Такие виды НЕ ищут узел
+        // общим `FindByPath` автоматически: `selectclear` и `deleteselected` пути не имеют, а путь
+        // остальных четырёх — это член НАБОРА выбора, а не объект операции.
+        public static bool IsBatchKind (string kind)
+        {
+            if (string.IsNullOrEmpty (kind))
+                return false;
+
+            string name = kind.Trim ().ToLowerInvariant ();
+
+            foreach (string known in BatchKinds) {
                 if (known == name)
                     return true;
             }
@@ -386,6 +434,24 @@ namespace NBTExplorer.Android
                         // touch:<nodePath> — узловой вид: путь во втором поле, как у `edit:`/`delete:`
                         if (parts.Length >= 2)
                             action.Path = parts[1].Trim ();
+                        break;
+
+                    // ---- фаза S11b: множественный выбор и пакетное удаление ----
+
+                    case "selectadd":
+                    case "selectdel":
+                    case "selecttoggle":
+                    case "selectprimary":
+                        // <op>:<nodePath> — путь во втором поле, та же каноническая форма, что у
+                        // `delete:`/`touch:` (`DataNode.NodePath`). Тримится по тому же правилу:
+                        // в `adb shell` пробелы вокруг ':' — обычное дело
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
+                    case "selectclear":
+                    case "deleteselected":
+                        // Вторых полей нет: обе операции работают с текущим набором выбора
                         break;
 
                     default:

@@ -46,6 +46,15 @@ namespace NBTExplorer.Android
         private const string ButtonOk = "OK";
         private const string ButtonCancel = "Cancel";
 
+        // Подписи кнопок подтверждения УДАЛЕНИЯ (фаза S11b) — те же литералы, что у подтверждения
+        // удаления тега замены в панели поиска (`MainActivity.ConfirmReplacementDelete`, фаза
+        // S9b-2b). Выбор ровно этих подписей диктуется контрактом смоука: `uiautomator dump`
+        // показывает `text=` кнопки ряда, а не ресурс, поэтому подписи ОБЯЗАНЫ совпадать в двух
+        // окнах. В `Resources\values\strings.xml` новых записей НЕ появилось: рядовые кнопки
+        // фреймворкового `AlertDialog` задаются литералами (как `OK`/`Cancel` выше).
+        private const string ButtonYes = "Yes";
+        private const string ButtonNo = "No";
+
         // Сообщения об ошибках hex-редактирования живут в чистом слое `NbtHexModel` (фаза S10a):
         // `HexError`, `HexSizeError` — константы того же файла, их сверяет зонд `s10probe`.
 
@@ -165,6 +174,27 @@ namespace NBTExplorer.Android
             _confirmAllow = allow;
         }
 
+        // ---- фаза S11b: авто-ответ на ПОДТВЕРЖДЕНИЕ УДАЛЕНИЯ ----
+        //
+        // Тот же приём, что у `_confirmAllow`: отдельное поле уровня запуска activity, а не поля
+        // `AutoReply` (его пересоздают под каждую операцию), задаётся ОДНИМ отладочным extra
+        // (`nbte-delconfirm=deny`) и переживает все операции прогона. По умолчанию — «подтверждаем»:
+        // иначе существующие скриптовые сценарии S8/S9 (где `delete:` идёт в прогоне) встали бы на
+        // новом окне. Скриптовый одиночный `delete:<путь>` подтверждение НЕ показывает вообще (это
+        // атомарная операция S8), поэтому флаг относится к панели действий и `deleteselected`.
+        //
+        // `ClearAutoReply ()` это поле НЕ сбрасывает: сброс делает `Register ()`.
+        private bool _deleteAllow = true;
+
+        public bool DeleteAllow {
+            get { return _deleteAllow; }
+        }
+
+        public void SetDeleteReply (bool allow)
+        {
+            _deleteAllow = allow;
+        }
+
         public void SetAutoReply (AutoReply reply)
         {
             _auto = reply;
@@ -199,7 +229,9 @@ namespace NBTExplorer.Android
         {
             // фаза S11a: новый экземпляр activity начинает с «подтверждаем» (extra `nbte-confirm=deny`
             // будет прочитан вызывающей стороной СРАЗУ после Register и переставит флаг, если задан).
+            // фаза S11b: то же правило для подтверждения удаления (extra `nbte-delconfirm=deny`).
             _confirmAllow = true;
+            _deleteAllow = true;
 
             FormRegistry.EditString = EditStringHandler;
             FormRegistry.RenameTag = RenameTagHandler;
@@ -1196,6 +1228,66 @@ namespace NBTExplorer.Android
 
             edit.LayoutParameters = new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
             column.AddView (edit);
+        }
+
+        // ============================================================
+        //  Подтверждение удаления (фаза S11b)
+        // ============================================================
+        //
+        // Десктоп подтверждения удаления НЕ имеет вовсе: `NodeTreeController.cs:350-356`
+        // (`DeleteSelection ()`) → `:299-324` (`DeleteNode (IList<TreeNode>)`) — гейт групповых
+        // возможностей и сразу цикл удаления. Поэтому окно `Confirm Delete` — осознанное
+        // Android-дополнение, а не паритет: заголовок и вопросы живут в чистом `NbtBatchLogic`
+        // (`DeleteTitle`, `DeleteSingleMessage`, `DeletePluralFormat`), здесь они НЕ дублируются.
+        //
+        // Машинерия та же, что у `ConfirmUnsavedChanges`: `Gate` + `ManualResetEventSlim` внутри
+        // `RunDialog`, публикация окна через `RunOnUiThread`, guard `IsOnUiThread ()`, отказ по
+        // `Abandon ()` из `OnDestroy` и по слушателям cancel/dismiss. Метод БЛОКИРУЕТ вызывающий
+        // поток до ответа, поэтому вызывается ТОЛЬКО из рабочего потока (`Task.Run` в активности),
+        // никогда из обработчика клика.
+        //
+        // ПЕЧАТИ ЗДЕСЬ НЕТ: строку `NBTE-DELCONFIRM` печатает активность в одной точке (то же
+        // правило, что у подтверждения несохранённых изменений фазы S11a).
+        //
+        // Возврат: true = удалять (кнопка `Yes` либо авто-ответ allow), false = отказ (кнопка `No`,
+        // аппаратная «назад», тап вне окна, `Abandon ()`, `nbte-delconfirm=deny`, окно не показалось).
+        // Подписи кнопок — те же литералы, что у подтверждения удаления тега замены (фаза S9b-2b):
+        // контракт смоука сверяет `text=` из `uiautomator dump`, новых записей в strings.xml нет.
+        public bool ConfirmDelete (int count)
+        {
+            string message = NbtBatchLogic.DeleteMessage (count);
+
+            if (message == null) {
+                // Спрашивать не о чём: набор пуст. Показывать диалог с пустым вопросом нельзя,
+                // поэтому безопасный отказ + диагноз в `LastFormError` (печатает вызывающая сторона)
+                LastOutcome = "fail";
+                LastFormError = "nothing selected to delete";
+                return false;
+            }
+
+            if (_auto != null) {
+                LastOutcome = _deleteAllow ? "ok" : "cancel";
+                return _deleteAllow;
+            }
+
+            Gate g = new Gate ();
+            g.Title = NbtBatchLogic.DeleteTitle;
+            g.Message = message;
+
+            int outcome = RunDialog (g, delegate {
+                AlertDialog.Builder builder = new AlertDialog.Builder (_owner);
+                builder.SetTitle (g.Title);
+                builder.SetMessage (g.Message);
+                builder.SetNegativeButton (ButtonNo, delegate { Cancel (g); });
+                builder.SetPositiveButton (ButtonYes, delegate { Accept (g, null, null); });
+                builder.SetOnCancelListener (new CancelWatcher (g));
+                builder.SetOnDismissListener (new DismissWatcher (g));
+                return builder;
+            });
+
+            // outcome == -1 — окно вообще не показалось (activity мертва либо вызов пришёл с
+            // UI-потока): тот же безопасный исход, что у остальных форм, — отказ, ничего не удаляется
+            return outcome == 1;
         }
 
         // ---- слушатели cancel/dismiss (реализация Java-интерфейсов Mono.Android) ----

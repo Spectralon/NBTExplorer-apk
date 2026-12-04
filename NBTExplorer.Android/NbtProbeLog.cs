@@ -35,6 +35,13 @@ namespace NBTExplorer.Android
     // блоке «фаза S11a»:
     //   NBTE-CONFIRM <docPath> action=<openfile|opendir|savefolder|refresh|close> modified=<true|false> result=ok|cancel
     //
+    // Строки фазы S11b (множественный выбор, подтверждение и пакетное удаление) — добавлены БЕЗ
+    // изменения перечисленных выше форматов; их печататели и эталонные регэкспы — ниже, в блоке
+    // «фаза S11b»:
+    //   NBTE-SELECT <docPath> action=<add|remove|toggle|clear|primary> node=<path|-> count=<N> primary=<path|-> paths=<p1,p2,…|->
+    //   NBTE-DELCONFIRM <docPath> count=<N> result=ok|cancel
+    //   NBTE-BATCHDEL <docPath> confirm=<ok|cancel> requested=<N> deleted=<N> failed=<N> elided=<N> result=<ok|partial|cancel|fail>
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -103,7 +110,7 @@ namespace NBTExplorer.Android
         //   NBTE-EDIT <nodePath> tagtype=<TagType> result=ok|cancel|fail [error=<одна строка>] [display=<NodeDisplay>]
         //   NBTE-RENAME <nodePath> old=<name> new=<name> result=ok|cancel|fail
         //   NBTE-CREATE <parentPath> tagtype=<TagType> name=<name> actual=<TagType|-> result=ok|cancel|fail
-        //   NBTE-DELETE <nodePath> result=ok|fail
+        //   NBTE-DELETE <nodePath> result=ok|fail   (фазой S11b к значениям добавлено `cancel` — ниже)
         //   NBTE-CLIP action=copy|cut|paste|import|export node=<nodePath> name=<clipName|-> type=<TagType|-> result=ok|fail|empty
         //   NBTE-SAVE <docPath> result=ok|fail [error=<...>] modified=<true|false> wasmodified=<true|false>
         //
@@ -176,7 +183,7 @@ namespace NBTExplorer.Android
 
         public static void Delete (DataNode node, string result)
         {
-            Info ("NBTE-DELETE " + Safe (NodePathOf (node)) + " result=" + Safe (Fallback (result, "fail")));
+            Delete (NodePathOf (node), result);
         }
 
         // `nodePath` у import/export отсутствует (у контроллера буфера нет узла) → `node=-`.
@@ -305,7 +312,7 @@ namespace NBTExplorer.Android
         //
         //   NBTE-CONFIRM <docPath> action=<openfile|opendir|savefolder|refresh|close> modified=<true|false> result=ok|cancel
         //       РОВНО ОДНА строка на КАЖДОЕ подтверждение (не на попытку: если документ чистый,
-        //       подтверджения нет вовсе и строки тоже нет — десктопный гейтинг `CheckModifications ()`,
+        //       подтверждения нет вовсе и строки тоже нет — десктопный гейтинг `CheckModifications ()`,
         //       `NBTExplorer\Windows\MainForm.cs:319/329/339`).
         //   поля:
         //     `<docPath>` — АБСОЛЮТНЫЙ ПУТЬ ФАЙЛА открытого документа, тот же, что у `NBTE-SAVE`/
@@ -344,6 +351,90 @@ namespace NBTExplorer.Android
 
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука.
         public static readonly Regex ConfirmRx = new Regex (ConfirmPattern, RegexOptions.CultureInvariant);
+
+        // ----- фаза S11b: множественный выбор, подтверждение удаления, пакетное удаление -----
+        //
+        // Три НОВЫХ строки. ПРЕЖНИЕ форматы (S6…S11a) НЕ изменены ни на символ; в частности
+        // одиночная строка выбора `NBTE-SELECT <nodePath>` и строка удаления `NBTE-DELETE <nodePath>
+        // result=ok|fail` печатаются ровно как раньше, а у `NBTE-DELETE` расширен лишь алфавит
+        // значения `result=` (см. ниже), потому что сценарий «подтверждение удаления отклонено»
+        // обязан остаться в том же формате.
+        //
+        //   NBTE-SELECT <docPath> action=<add|remove|toggle|clear|primary> node=<path|-> count=<N> primary=<path|-> paths=<p1,p2,…|->
+        //       СОСТОЯНИЕ набора выбора после каждой реально изменившей набор операции (одиночный
+        //       тап/скриптовый `selectadd:` и т.п.). Отличается от прежней одиночной строки выбора
+        //       наличием поля `action=` — прежняя строка `^NBTE-SELECT (\S+)$` остаётся как есть,
+        //       обе формы различаются по нему же. Поля:
+        //         `<docPath>` — АБСОЛЮТНЫЙ путь файла-документа, тот же, что у `NBTE-TREE`/`NBTE-SAVE`
+        //              (здесь первое поле — путь ДОКУМЕНТА, а не узла, в отличие от строк S9), sanitized;
+        //         `action=` — что именно изменилось: `add` (путь добавлен), `remove` (снят),
+        //              `toggle` (долгий тап: переключение — токен единый, что добавлено, что снято,
+        //              видно по `count=`/`paths=`), `clear` (набор сброшен: смена документа, выход
+        //              из дерева, `Done`), `primary` (набор НЕ изменился, сменился только первичный
+        //              узел — именно поэтому отдельный токен: иначе `remove`/`add` врали бы о наборе);
+        //         `node=` — узел, к которому относится операция (`-` у `clear` и у скриптового
+        //              `selectclear`);
+        //         `count=` — размер набора ПОСЛЕ операции (не дельта);
+        //         `primary=` — путь первичного узла после операции, `-` если набор пуст;
+        //         `paths=` — ВСЕ пути набора в порядке добавления через запятую, `-` если набор пуст.
+        //              Пути внутри значения разделены запятой, поэтому имя тега с запятой делает
+        //              это поле неоднозначно для разбора (известное ограничение; каждое имя по
+        //              отдельности остаётся различимым в `node=`, `primary=` и в строках `NBTE-DELETE`).
+        //     ^NBTE-SELECT (\S+) action=(add|remove|toggle|clear|primary) node=(\S+) count=(\d+) primary=(\S+) paths=(\S+)$
+        //
+        //   NBTE-DELCONFIRM <docPath> count=<N> result=ok|cancel
+        //       РОВНО ОДНА строка на КАЖДОЕ подтверждение удаления, и она ВСЕГДА идёт ДО строк
+        //       удаления (по ней смоук сверяет, что отказ действительно отменил операцию). Печатается
+        //       и при `count=1` — подтверждение удаления есть у любого удаления через панель
+        //       действий/скриптовый `deleteselected`, а не только у пакета. `count=` — сколько тегов
+        //       ЗАПРОШЕНО (размер набора, до схлопывания детей). `result=`: `ok` = «Yes»/авто-ответ
+        //       allow, `cancel` = «No»/«назад»/тап вне окна/`Abandon ()`/`nbte-delconfirm=deny`.
+        //       Строкой удаления это подтверждение НЕ является: само окно на десктопе отсутствует
+        //       (паритета нет) — см. комментарий к `NbtBatchLogic`.
+        //     ^NBTE-DELCONFIRM (\S+) count=(\d+) result=(ok|cancel)$
+        //
+        //   NBTE-BATCHDEL <docPath> confirm=<ok|cancel> requested=<N> deleted=<N> failed=<N> elided=<N> result=<ok|partial|cancel|fail>
+        //       РОВНО ОДНА сводная строка пакетного удаления, и только когда выбор БОЛЬШЕ одного тега
+        //       (одиночное удаление остаётся в прежних форматах). Сводка идёт ПОСЛЕ всех строк
+        //       удаления. Счётчики: `requested=` — размер набора выбора (запрошено), `deleted=` —
+        //       сколько узлов реально удалено моделью, `failed=` — сколько попыток удаления дало
+        //       отказ/исключение, `elided=` — сколько выпало из списка из-за схлопывания детей
+        //       (узел внутри уже удаляемого узла; десктопная `ElideChildren`,
+        //       `NodeTreeController.cs:1096-1117`). Итог `result=`: `cancel` — подтверждения нет;
+        //       `fail` — группа не допущена гейтом либо не удалён ни один узел; `partial` — есть и
+        //       успешные, и проваленные; `ok` — удалено всё, что должно было удалиться
+        //       (`deleted + elided >= requested`). `confirm=` — исход самого подтверждения (окно
+        //       спросили всегда, иначе сводной строки нет).
+        //     ^NBTE-BATCHDEL (\S+) confirm=(ok|cancel) requested=(\d+) deleted=(\d+) failed=(\d+) elided=(\d+) result=(ok|partial|cancel|fail)$
+        //
+        //   Расширение прежнего формата (НЕ ломает его): у `NBTE-DELETE <nodePath> result=…` к
+        //   значениям `ok|fail` добавлено `cancel` — узел НЕ удалён, потому что пользователь отказался
+        //   от подтверждения. Прежние сценарии (`delete:` из `nbte-act`, удалённые `ok`/`fail`)
+        //   печатаются без изменений; прежнее поле `<nodePath>` остаётся путём УЗЛА (не документа).
+        //
+        // Дисциплина: литералы этих строк живут ТОЛЬКО в настоящем файле; в `MainActivity.cs`,
+        // `NbtBatchLogic.cs` и `AndroidFormHost.cs` — только вызовы печатателей (проверяет зонд
+        // `scripts\verify\s11bprobe`).
+
+        // Эталонные шаблоны строк фазы S11b (тот же текст, что в комментарии выше).
+        public const string SelectPattern = @"^NBTE-SELECT (\S+) action=(add|remove|toggle|clear|primary) node=(\S+) count=(\d+) primary=(\S+) paths=(\S+)$";
+        public const string DelConfirmPattern = @"^NBTE-DELCONFIRM (\S+) count=(\d+) result=(ok|cancel)$";
+        public const string BatchDelPattern = @"^NBTE-BATCHDEL (\S+) confirm=(ok|cancel) requested=(\d+) deleted=(\d+) failed=(\d+) elided=(\d+) result=(ok|partial|cancel|fail)$";
+
+        // Регэкспы ЭТИХ же шаблонов — их же использует координатор для разбора смоука и зонд.
+        public static readonly Regex SelectRx = new Regex (SelectPattern, RegexOptions.CultureInvariant);
+        public static readonly Regex DelConfirmRx = new Regex (DelConfirmPattern, RegexOptions.CultureInvariant);
+        public static readonly Regex BatchDelRx = new Regex (BatchDelPattern, RegexOptions.CultureInvariant);
+
+        // Токены поля `action=` строки выбора (один источник истины: их же использует `MainActivity`).
+        public const string SelOpAdd = "add";
+        public const string SelOpRemove = "remove";
+        public const string SelOpToggle = "toggle";
+        public const string SelOpClear = "clear";
+        public const string SelOpPrimary = "primary";
+
+        // Токен отказа подтверждения удаления для прежнего формата строк удаления (`result=cancel`).
+        public const string DelResultCancel = "cancel";
 
 
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
@@ -461,6 +552,59 @@ namespace NBTExplorer.Android
                   + " action=" + Safe (Fallback (action, "-"))
                   + " modified=" + (modified ? "true" : "false")
                   + " result=" + (accepted ? "ok" : "cancel"));
+        }
+
+        // ----- фаза S11b: печататели трёх новых строк (форматирование — см. блок «фаза S11b» выше) ----
+        //
+        // Строка СОСТОЯНИЯ выбора. Прежняя одиночная строка выбора (`Selected (DataNode)`) не
+        // тронута; эта добавляется рядом и отличается полем `action=`. `paths` — список путей через
+        // запятую (`NbtSelection.Describe`), пустой набор → `-`. Значения проходят тот же
+        // санитайз, что все строки S8…S11a: пробел → `_`, перевод строки → `¶`.
+        public static void SelectionState (string docPath, string action, string nodePath,
+                                           int count, string primary, string paths)
+        {
+            Info ("NBTE-SELECT " + Safe (Fallback (docPath, "-"))
+                  + " action=" + Safe (Fallback (action, "-"))
+                  + " node=" + Safe (Fallback (nodePath, "-"))
+                  + " count=" + count.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                  + " primary=" + Safe (Fallback (primary, "-"))
+                  + " paths=" + Safe (Fallback (paths, "-")));
+        }
+
+        // Строка подтверждения удаления — ПЕРЕД строками удаления, ровно одна на подтверждение
+        // (и при `count == 1`, и при пакетном удалении). Печатается из ОДНОЙ точки `MainActivity`,
+        // поэтому «одна строка на подтверждение» обеспечивается структурой кода.
+        public static void DeleteConfirm (string docPath, int count, bool accepted)
+        {
+            Info ("NBTE-DELCONFIRM " + Safe (Fallback (docPath, "-"))
+                  + " count=" + count.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                  + " result=" + (accepted ? "ok" : "cancel"));
+        }
+
+        // Сводная строка пакетного удаления — ОДНА на пакет и только когда выбор больше одного тега;
+        // печатается ПОСЛЕ строк удаления. `result` — канонический токен
+        // (`NbtBatchLogic.ResultToken`); иное значение означает ошибку вызывающей стороны, а не
+        // новое допустимое значение формата.
+        public static void BatchDelete (string docPath, bool accepted, int requested, int deleted,
+                                        int failed, int elided, string result)
+        {
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+
+            Info ("NBTE-BATCHDEL " + Safe (Fallback (docPath, "-"))
+                  + " confirm=" + (accepted ? "ok" : "cancel")
+                  + " requested=" + requested.ToString (inv)
+                  + " deleted=" + deleted.ToString (inv)
+                  + " failed=" + failed.ToString (inv)
+                  + " elided=" + elided.ToString (inv)
+                  + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        // Строка удаления по ЗАДАННОМУ пути (фаза S11b): нужна, чтобы зафиксировать отказ
+        // подтверждения (`result=cancel`) по каждому ЗАПРОШЕННОМУ тегу, в том числе там, где узел
+        // уже не разыменовывается. Формат — прежний; значение `cancel` добавлено фазой S11b.
+        public static void Delete (string nodePath, string result)
+        {
+            Info ("NBTE-DELETE " + Safe (Fallback (nodePath, "-")) + " result=" + Safe (Fallback (result, "fail")));
         }
 
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.

@@ -974,11 +974,17 @@ namespace S11Probe
 
         private static void ScriptParseChecks ()
         {
-            Console.WriteLine ("--- 9. nbte-act фазы S11a: whitelist (18 + 3 = 21) и разбор confirm:/setmodified:/touch: ---");
+            Console.WriteLine ("--- 9. nbte-act фазы S11a: whitelist (18 + 3 = 21; после S11b — 27) и разбор confirm:/setmodified:/touch: ---");
 
             EqI (NbtEditScript.KnownKinds.Length, 18, "KnownKinds остался равным 18 (эталон s8probe не сломан)");
             EqI (NbtEditScript.ConfirmKinds.Length, 3, "ConfirmKinds: ровно три новых вида фазы S11a");
-            EqI (NbtEditScript.AllKinds.Length, 21, "полный whitelist nbte-act: 18 + 3 = 21 вид");
+
+            // Эталон числа видов ПЕРЕПИСАН фазой S11b (был 21 = 18 + 3): фаза S11b законно добавила
+            // ещё шесть видов (`selectadd`/`selectdel`/`selecttoggle`/`selectprimary`/`selectclear`/
+            // `deleteselected`) отдельным списком `BatchKinds`, поэтому полный whitelist — 27.
+            // `KnownKinds` = 18 и `ConfirmKinds` = 3 при этом не тронуты — на них смотрят s8probe и
+            // эта секция; пересчёт полного whitelist'а проверяет `scripts\verify\s11bprobe`.
+            EqI (NbtEditScript.AllKinds.Length, 27, "полный whitelist nbte-act: 18 + 3 (S11a) + 6 (S11b) = 27 вид");
 
             foreach (string kind in NbtEditScript.AllKinds)
                 Check (NbtEditScript.IsKnownKind (kind), "whitelist принимает '" + kind + "'");

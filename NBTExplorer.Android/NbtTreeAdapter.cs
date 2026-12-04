@@ -47,6 +47,12 @@ namespace NBTExplorer.Android
         // activated-фон был бы нечитаем, а selector из AndroidX недоступен (report.md §3).
         private const string SelectedRowColor = "#D6E7F7";
 
+        // Фон СТРОК МНОЖЕСТВЕННОГО выбора (фаза S11b), кроме первичной строки. Оттенок — тот же
+        // светло-синий, что и `SelectedRowColor`, но заметно светлее: первичный узел обязан
+        // различаться в любом дампе, а просто «две одинаковые подсветки» не показали бы, какая
+        // кнопка (`Edit`/`Rename`/`Copy`/`Cut`/`Paste`) работает над ОДиночным тегом.
+        private const string MultiSelectedRowColor = "#EAF2FB";
+
         // Маркеры раскрытости в тексте строки. Решение зафиксировано (ТЗ фазы S7 требует выбора):
         //   «+» — узел свернут, но детей имеет (тап = Expand);
         //   «-» — узел раскрыт и имеет детей (тап = Collapse);
@@ -69,6 +75,14 @@ namespace NBTExplorer.Android
         // Сравнение по ссылке: узлы дерева уникальны внутри документа (`DataNode` — единственный
         // экземпляр на тег), а `NbtTreeRow` при каждой пересборке создаётся новый.
         private DataNode _selected;
+
+        // Множественный выбор (фаза S11b): ПОДТВЕРЖДЁННЫЕ пути узлов, а не ссылки. Ключ — канонический
+        // `DataNode.NodePath` (та же форма, что хранит `NbtBatchLogic.NbtSelection` и что печатает
+        // строка выбора), потому что строки `NbtTreeRow` пересоздаются при каждой пересборке списка,
+        // а сравнение ссылок на `DataNode` потеряло бы выбор после мутаций модели. Путь переживает и
+        // пересборку дерева, и `Expand`/`Collapse` (report.md §6: узел — единственный экземпляр на тег,
+        // но ряд — нет).
+        private readonly List<string> _selectedPaths = new List<string> ();
 
         public NbtTreeAdapter (Context context, float density)
         {
@@ -165,6 +179,45 @@ namespace NBTExplorer.Android
             get { return _selected; }
         }
 
+        // Пути множественного выбора (фаза S11b). `null` и пустой перечень означают сброс.
+        // Вызов обязательно на UI-потоке: `NotifyDataSetChanged` трогает `ListView`.
+        public void SetSelectedPaths (IEnumerable<string> paths)
+        {
+            _selectedPaths.Clear ();
+
+            if (paths != null) {
+                foreach (string path in paths) {
+                    if (!string.IsNullOrEmpty (path) && _selectedPaths.IndexOf (path) < 0)
+                        _selectedPaths.Add (path);
+                }
+            }
+
+            NotifyDataSetChanged ();
+        }
+
+        public int SelectedPathCount {
+            get { return _selectedPaths.Count; }
+        }
+
+        public bool IsPathSelected (string path)
+        {
+            if (string.IsNullOrEmpty (path))
+                return false;
+
+            return _selectedPaths.IndexOf (path) >= 0;
+        }
+
+        // Канон пути узла строки: `NodePath` модели, пустое/`null` — пустая строка (такое сравнение
+        // никогда не должно совпасть с настоящим путём, потому что `DataNode.NodePath` пустых имён
+        // не даёт — модель подставляет `*`).
+        private static string SelectionPathOf (NbtTreeRow row)
+        {
+            if (row == null || row.Node == null)
+                return "";
+
+            return row.Node.NodePath ?? "";
+        }
+
         public override int Count {
             get { return _rows.Count; }
         }
@@ -227,8 +280,14 @@ namespace NBTExplorer.Android
             // КАЖДОЙ строке, включая сброс в Transparent: `convertView` переиспользуется ListView,
             // иначе подсветка «уезжает» на чужие строки при прокрутке (тот же класс ловушек, что с
             // padding выше — report.md §6).
+            // Подсветка выбранного узла (фаза S8, долгий тап = выбор) и строк множественного выбора
+            // (фаза S11b). Фон обязан выставляться на КАЖДОЙ строке, включая сброс в Transparent:
+            // `convertView` переиспользуется ListView, иначе подсветка «уезжает» на чужие строки при
+            // прокрутке (тот же класс ловушек, что с padding выше — report.md §6).
             if (ReferenceEquals (row.Node, _selected))
                 view.SetBackgroundColor (Color.ParseColor (SelectedRowColor));
+            else if (IsPathSelected (SelectionPathOf (row)))
+                view.SetBackgroundColor (Color.ParseColor (MultiSelectedRowColor));
             else
                 view.SetBackgroundColor (Color.Transparent);
 

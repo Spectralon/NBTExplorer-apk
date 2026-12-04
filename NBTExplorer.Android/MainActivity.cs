@@ -17,6 +17,13 @@ using Substrate.Nbt;
 using OsEnvironment = Android.OS.Environment;
 using AndroidUri = Android.Net.Uri;
 
+// ФАЗА S11b: исход мутации набора выбора (`Applied` / `NoChange` / `NotInSelection` /
+// `InvalidArgument`) — ОДИН тип на весь слой вместо булева «да/нет», который смешивал «менять
+// нечего» и «такого узла в наборе нет» (на устройстве это давало ложный
+// `NBTE-FAIL … not in selection` при `selectprimary` по уже первичному пути). Алиас нужен, что
+// тип вложен в `NbtBatchLogic.NbtSelection` и в коде читаability важнее полного имени.
+using SelectionOp = NBTExplorer.Android.NbtBatchLogic.NbtSelection.SelectionOp;
+
 // Алиас ОБЯЗАТЕЛЕН: `RootNamespace = NBTExplorer.Android` означает, что внутри namespace
 // `NBTExplorer.Android` идентификатор `Android` разрешается во вложенное пространство имён, а не в
 // global::Android (CS0234 на `Android.Text.InputTypes`), поэтому имена из `Android.Text` заводятся
@@ -105,6 +112,40 @@ namespace NBTExplorer.Android
     //     `nbte-confirm=deny`), добавлены операции `confirm:<action>`, `setmodified:<on|off>[:<путь>]`
     //     и `touch:<nodePath>`, поэтому фича проверяется без устройства зондом `s11probe`.
     //
+    // ФАЗА S11b — МНОЖЕСТВЕННЫЙ ВЫБОР И ПАКЕТНОЕ УДАЛЕНИЕ С ПОДТВЕРЖДЕНИЕМ
+    //
+    //   * набор выбора хранит ЧИСТЫЙ `NbtBatchLogic.NbtSelection` (канонические пути `DataNode.NodePath`),
+    //     а НЕ ссылки на узлы: строки плоского списка пересоздаются при пересборке, а путь переживает
+    //     и пересборку, и `Expand`/`Collapse`. Поле `_selected` (один узел) СОХРАНЕНО и остаётся
+    //     первичным узлом набора — все одиночные операции S8/S9 (`Edit`/`Rename`/`New`/`Paste`/`Copy`/
+    //     `Cut`) работают ровно как раньше;
+    //   * долгий тап по строке дерева = ПЕРЕКЛЮЧЕНИЕ узла в наборе и назначение его первичным (роль
+    //     Ctrl+клик на десктопе). Одиночный тап — прежняя навигация (`Expand`/`Collapse`/переход);
+    //     все выбранные строки подсвечены (`NbtTreeAdapter.SetSelectedPaths`), первичная — тем же
+    //     цветом, что и раньше, остальные — светлее;
+    //   * групповая семантика перенесена с десктопа один в один (`NodeTreeController.cs:299-324`,
+    //     `:996-1000`, `:1053-1065`, `:1067-1094`, `:1096-1117`, `:1119-1165`): пересечение
+    //     `GroupCapabilities`, отказ при смешивании флага `ElideChildren`, `SufficientCapabilities`
+    //     только при числе узлов > 1, схлопывание детей (родитель + потомок удаляются ОДНИМ узлом
+    //     с поддеревом). «Улучшений» нет: там, где десктоп возвращает `false`, отказывается и операция;
+    //   * подтверждение удаления — ОСОЗНАННОЕ Android-ДОПОЛНЕНИЕ: на десктопе вопроса нет вовсе
+    //     (`DeleteSelection ()` → гейт групп и сразу цикл удаления), поэтому тексты окна
+    //     (`Confirm Delete`, `Delete the selected tag?`, `Delete the {0} selected tags?`) живут в
+    //     `NbtBatchLogic` и к десктопному канону не относятся;
+    //   * кнопки окна — `Yes`/`No`, ровно как у подтверждения удаления тега замены в панели поиска
+    //     (фаза S9b-2b): контракт смоука сверяет `text=` из `uiautomator dump`, новых подписей в
+    //     `Resources\values\strings.xml` НЕ добавлялось;
+    //   * строки лога — `NBTE-SELECT <docPath> action=…` (состояние набора, печатается при каждой
+    //     реально изменившей набор операции), `NBTE-DELCONFIRM <docPath> count=…` (одна строка на
+    //     подтверждение, ВСЕГДА до строк удаления, и при `count == 1` тоже) и сводная
+    //     `NBTE-BATCHDEL … requested/deleted/failed/elided/result=` (одна строка, только когда выбор
+    //     больше одного тега, ПОСЛЕ строк удаления). Прежние форматы не изменены: одиночная строка
+    //     выбора и `NBTE-DELETE … result=ok|fail` печатаются как раньше, у `NBTE-DELETE` добавлено
+    //     лишь значение `cancel` (узел не удалён из-за отказа подтверждения);
+    //   * подтверждение и мутации модели — в рабочем потоке (`Task.Run`), на UI остаётся показ,
+    //     пересборка списка и активность кнопок; набор выбора сбрасывается при смене документа,
+    //     выходе из дерева и по кнопке `Done`.
+    //
     // Имя Java-класса задано ЯВНО (`Name = "ru.specter.nbtexplorerapk.MainActivity"`), чтобы activity
     // запускалась из `am start -n ru.specter.nbtexplorerapk/ru.specter.nbtexplorerapk.MainActivity`.
     // `MainLauncher = true` НЕ ставится: он добавляет в merged-манифест второй лаунчер-`<activity>`.
@@ -138,6 +179,13 @@ namespace NBTExplorer.Android
 
         // Значение extra `nbte-confirm`, включающее отказ.
         public const string ConfirmDeny = "deny";
+
+        // Отладочный вход фазы S11b: `am start … --es nbte-delconfirm deny` — в скриптовом режиме
+        // (`nbte-act`) отвечать на ПОДТВЕРЖДЕНИЕ УДАЛЕНИЯ отказом (тот же приём, что у `nbte-confirm`).
+        // Без extra (или с любым другим значением) авто-ответ — «подтверждаем»: иначе существующие
+        // сценарии пакетного удаления встали бы на окне. Скриптовый одиночный `delete:<путь>` фазы S8
+        // подтверждения не имеет вовсе, поэтому extra на сценарии S8/S9/S10 не влияет.
+        public const string DeleteConfirmExtra = "nbte-delconfirm";
 
         // Глубина автоматического раскрытия для `nbte-tree` (константа — ТЗ фазы S7).
         // Смысл числа 2: раскрываются узлы с глубиной < 2, то есть корень документа (depth = 0) и его
@@ -227,6 +275,22 @@ namespace NBTExplorer.Android
         private bool _busy;
         private AndroidFormHost _formHost;
 
+        // ---- фаза S11b: набор множественного выбора (ЧИСТЫЙ слой `NbtBatchLogic`) ----
+        //
+        // `NbtSelection` хранит канонические пути `DataNode.NodePath`, первичный узел и счётчик
+        // изменений набора. Поле `_selected` ВЫШЕ не удалено и не переосмыслено: это первичный узел
+        // набора, и все одиночные операции S8/S9 (`Edit`/`Rename`/`New`/`Paste`/`Copy`/`Cut`) идут
+        // через него без изменений. Сам набор — пути, а не ссылки, потому что строки `NbtTreeRow`
+        // пересоздаются при каждой пересборке списка, а удалённый узел модели теряет родителя; путь
+        // остаётся наблюдаемой идентичностью и именно его печатают строки выбора и удаления.
+        //
+        // Потоки: набор меняется и с UI-потока (долгий тап), и из рабочего (скриптовый вход
+        // `select*` и план удаления). Конфликта нет, потому что оба входа идут под флагом `_busy`:
+        // долгий тап игнорируется, пока рабочий поток занят (`OnItemLongClick`), а скриптовый прогон
+        // держит `_busy` на всё время (`OpenDocument` → `BeginBusy`). На UI из набора читаются только
+        // размер и пути (строки) — обращений к модели при этом нет.
+        private readonly NbtBatchLogic.NbtSelection _selection = new NbtBatchLogic.NbtSelection ();
+
         // ---- фаза S9b: состояние поиска/замены (ПОЛЯ activity, НЕ статика) ----
         //
         // Всё это читается и меняется ТОЛЬКО в рабочем потоке (`Task.Run` скриптового прогона или
@@ -305,6 +369,17 @@ namespace NBTExplorer.Android
 
             if (_formHost != null)
                 _formHost.SetConfirmReply (confirmAllow);
+
+            // ФАЗА S11b: ответ авто-режима на ПОДТВЕРЖДЕНИЕ УДАЛЕНИЯ (тот же приём, то же значение
+            // отказа `deny`). Extra относится к скриптовому входу: в интерактивном режиме решение
+            // всегда за пользователем окна, а одиночный `delete:<путь>` фазы S8 подтверждения не
+            // имеет вовсе. По умолчанию — «подтверждаем»: иначе пакетные удаления в старых прогонах
+            // встали бы на окне.
+            string deleteToken = (Intent != null) ? Intent.GetStringExtra (DeleteConfirmExtra) : null;
+            bool deleteAllow = !string.Equals ((deleteToken ?? "").Trim (), ConfirmDeny, StringComparison.OrdinalIgnoreCase);
+
+            if (_formHost != null)
+                _formHost.SetDeleteReply (deleteAllow);
 
             // Каталог для показа списка: либо каталог из extra, либо каталог файла из extra,
             // либо стартовый каталог браузера. `nbte-tree` приоритетнее, если заданы оба extra.
@@ -671,9 +746,11 @@ namespace NBTExplorer.Android
             OpenDocument (entry.Path, 0, null);
         }
 
-        // Долгий тап по строке дерева = выбор узла: лог `NBTE-SELECT`, подсветка строки, панель
-        // кнопок действий. Во время занятого рабочего потока (`_busy`) выбор игнорируется, иначе
-        // рабочий поток посчитает флаги возможностей для одного узла, а покажутся они для другого.
+        // Долгий тап по строке дерева = ПЕРЕКЛЮЧЕНИЕ узла в наборе выбора и назначение его первичным
+        // (фаза S11b; роль «Ctrl+клик» на десктопном `MultiSelectTreeView`, на касании модификатора
+        // нет). Одиночный тап — прежняя навигация (`Expand`/`Collapse`/переход), выбор он не меняет.
+        // Во время занятого рабочего потока (`_busy`) выбор игнорируется, иначе рабочий поток
+        // посчитает флаги возможностей для одного набора, а покажутся они для другого.
         private void OnItemLongClick (object sender, AdapterView.ItemLongClickEventArgs e)
         {
             if (!_treeMode || _busy)
@@ -684,20 +761,36 @@ namespace NBTExplorer.Android
                 return;
 
             e.Handled = true;
-            SelectNode (row.Node);
+            ToggleNodeSelection (row.Node);
         }
 
+        // Одиночный выбор узла (прежний вход S8, используется и курсором поиска, и скриптовым вводом):
+        // набор становится РОВНО {узел}, то есть поведение и лог S8 сохранены полностью — печатается
+        // та же одиночная строка `NBTE-SELECT <nodePath>`, что и раньше. Рядом печатается строка
+        // СОСТОЯНИЯ набора (`action=add`): если до этого было выбрано несколько тегов, именно она
+        // честно показывает, что набор сузился до одного (отдельной строки `clear` здесь нет:
+        // одна пользовательская операция = одна строка состояния).
         private void SelectNode (DataNode node)
         {
+            if (node == null) {
+                ClearSelection ();
+                return;
+            }
+
+            _selection.Clear ();
+            _selection.Add (NodePathOf (node));
             _selected = node;
 
-            if (_treeAdapter != null)
+            if (_treeAdapter != null) {
                 _treeAdapter.SetSelected (node);
+                _treeAdapter.SetSelectedPaths (_selection.Paths ());
+            }
 
             if (_actionPanel != null)
                 _actionPanel.Visibility = ViewStates.Visible;
 
             NbtProbeLog.Selected (node);
+            PrintSelectionState (DocumentProbePath (_treeRoot), NbtProbeLog.SelOpAdd, NodePathOf (node));
 
             _statusNote = "selected: " + node.NodePath;
             SetActionsEnabled (false);
@@ -708,12 +801,146 @@ namespace NBTExplorer.Android
             RefreshActionState ();
         }
 
+        // Переключение узла в наборе (долгий тап). `NbtSelection.Toggle` добавляет узел и делает его
+        // первичным либо снимает его, передав первичность последнему оставшемуся.
+        //
+        // Лог: одиночная строка S8 (`NBTE-SELECT <nodePath>`) печатается ТОЛЬКО когда узел СТАЛ
+        // выбранным. Прежняя строка означает «этот узел выбран», поэтому на снятии она была бы
+        // неправдой — снятие описывает только строка состояния (`action=toggle`, в `count=`/`paths=`
+        // видно, что узла больше нет в наборе). Формат S8 при этом не тронут ни на символ.
+        private void ToggleNodeSelection (DataNode node)
+        {
+            string path = NodePathOf (node);
+
+            // Направление переключения определяется ДО вызова: у `Toggle` ОДИН осмысленный исход
+            // (`Applied`), а активности нужно лишь знать, стал узел выбранным или снят — от этого
+            // зависит, печатать ли прежнюю одиночную строку выбора S8 (см. комментарий выше).
+            bool added = !_selection.Contains (path);
+            SelectionOp op = _selection.Toggle (path);
+
+            if (op == SelectionOp.InvalidArgument)
+                return;
+
+            _selected = PrimaryNodeOfSelection (node, path);
+
+            if (_treeAdapter != null) {
+                _treeAdapter.SetSelected (_selected);
+                _treeAdapter.SetSelectedPaths (_selection.Paths ());
+            }
+
+            if (_actionPanel != null)
+                _actionPanel.Visibility = (_selection.Count > 0) ? ViewStates.Visible : ViewStates.Gone;
+
+            if (added)
+                NbtProbeLog.Selected (node);
+
+            PrintSelectionState (DocumentProbePath (_treeRoot), NbtProbeLog.SelOpToggle, path);
+
+            _statusNote = SelectionStatusNote (path);
+            SetActionsEnabled (false);
+            SetSummary (BuildSummaryText ());
+
+            RefreshActionState ();
+        }
+
+        // Полный сброс выбора (смена документа, выход из дерева, `Done`, отказ от несуществующего
+        // узла). Строка состояния печатается ТОЛЬКО если набор реально был непустым: «сброс пустого
+        // набора» — не событие, и лишняя строка ломала бы правило «одна строка на изменение».
         private void ClearSelection ()
         {
+            // `NoChange` (набор уже пуст) — не событие: лишняя строка ломала бы правило «одна
+            // строка состояния на изменение» (этот путь вызывается и при каждом открытии, и при
+            // `Done` уже без выбора).
+            bool changed = _selection.Clear () == SelectionOp.Applied;
+
             _selected = null;
 
-            if (_treeAdapter != null)
+            if (_treeAdapter != null) {
                 _treeAdapter.SetSelected (null);
+                _treeAdapter.SetSelectedPaths (null);
+            }
+
+            if (changed)
+                PrintSelectionState (DocumentProbePath (_treeRoot), NbtProbeLog.SelOpClear, null);
+        }
+
+        // Сброс набора при СМЕНЕ ДОКУМЕНТА. Вызывается из рабочего потока (путь `OpenDocument`,
+        // сразу после подтверждения и перед чтением нового файла): здесь нельзя трогать адаптер
+        // (`NotifyDataSetChanged` требует UI-потока), поэтому подсветка строк синхронизируется
+        // позже — в `RebuildTree` через `SyncSelectionChrome`.
+        private void ResetSelectionForDocumentChange ()
+        {
+            // `NoChange` (набор уже пуст) — строки нет: это не событие пользователя, а внутренний
+            // сброс перед чтением нового файла
+            if (_selection.Clear () != SelectionOp.Applied)
+                return;
+
+            PrintSelectionState (_document != null ? _document.FilePath : null, NbtProbeLog.SelOpClear, null);
+        }
+
+        // Подсветка строк выбора после очередной пересборки плоского списка: и первичный узел
+        // (цвет фазы S8), и остальные члены набора (светлый оттенок фазы S11b). Вызывается из
+        // `RebuildTree`, то есть выбор переживает пересборку, `Expand`/`Collapse` и возврат из
+        // браузера в дерево.
+        private void SyncSelectionChrome ()
+        {
+            if (_treeAdapter == null)
+                return;
+
+            _treeAdapter.SetSelected (_selected);
+            _treeAdapter.SetSelectedPaths (_selection.Paths ());
+        }
+
+        // Единая точка печати строки СОСТОЯНИЯ набора (формат — только в `NbtProbeLog.cs`).
+        // `<docPath>` — путь ФАЙЛА документа (тот же, что у `NBTE-TREE`/`NBTE-SAVE`), а не узла.
+        private void PrintSelectionState (string docPath, string action, string nodePath)
+        {
+            NbtProbeLog.SelectionState (docPath, action, nodePath,
+                                        _selection.Count, _selection.Primary, _selection.Describe ());
+        }
+
+        // Первичный узел набора после переключения. Ссылка на узел, к которому пришёл тап, известна
+        // сразу; если первичным стал ДРУГОЙ узел набора, он ищется среди строк дерева по пути
+        // (строки уже раскрыты, иначе узел был бы не виден). `null` — набор пуст.
+        private DataNode PrimaryNodeOfSelection (DataNode touched, string touchedPath)
+        {
+            string primary = _selection.Primary;
+
+            if (string.IsNullOrEmpty (primary))
+                return null;
+
+            if (touched != null && primary == touchedPath)
+                return touched;
+
+            if (_treeAdapter != null) {
+                for (int i = 0; i < _treeAdapter.Count; i++) {
+                    NbtTreeRow row = _treeAdapter.RowAt (i);
+
+                    if (row != null && row.Node != null && row.Node.NodePath == primary)
+                        return row.Node;
+                }
+            }
+
+            // Первичный узел ещё не виден в списке (например, узел добавлен скриптовым
+            // `selectprimary:` до пересборки): `_selected` остаётся прежним, только если он всё ещё
+            // в наборе, иначе — null, чтобы одиночные операции не работали над снятым тегом.
+            if (_selected != null && _selection.Contains (NodePathOf (_selected)))
+                return _selected;
+
+            return null;
+        }
+
+        // Заметка о выборе: для одного тега — прежняя формулировка S8, для нескольких — число и
+        // первичный тег (иначе пользователь не понял бы, к кому относятся `Edit`/`Copy`/`Paste`).
+        private string SelectionStatusNote (string touchedPath)
+        {
+            if (_selection.Count == 0)
+                return "selection cleared: " + (string.IsNullOrEmpty (touchedPath) ? "-" : touchedPath);
+
+            if (_selection.Count == 1)
+                return "selected: " + _selection.Primary;
+
+            return "selected: " + _selection.Count + " tags, primary: " + _selection.Primary;
         }
 
         private void GoUp ()
@@ -853,6 +1080,12 @@ namespace NBTExplorer.Android
 
                 ResetSearchRuntime ();
 
+                // ФАЗА S11b: новый документ = новые объекты модели и новые пути, поэтому набор выбора
+                // сбрасывается ЗДЕСЬ же (в рабочем потоке, после подтверждения и до чтения файла):
+                // при отказе выше состояние не меняется вовсе, а пути старого документа в новом
+                // дереве разыменовались бы в чужие теги.
+                ResetSelectionForDocumentChange ();
+
                 try {
                     result = NbtDocumentOpener.Open (path);
 
@@ -972,6 +1205,12 @@ namespace NBTExplorer.Android
             // продолжает тот же курсор.
             HideSearchPanel ();
 
+            // ФАЗА S11b: уход из дерева роняет набор выбора. Панель действий скрыта, а строк дерева в
+            // списке нет — набор «за окном» был бы скрытым состоянием: `Delete` удалил бы теги,
+            // которые пользователь уже не видит. Возврат кнопкой `Tree` начинается с чистого набора
+            // (подсветка первичного узла снята тем же сбросом).
+            ClearSelection ();
+
             if (!string.IsNullOrEmpty (_currentDir))
                 Navigate (_currentDir);
 
@@ -994,6 +1233,10 @@ namespace NBTExplorer.Android
                 _treeAdapter = new NbtTreeAdapter (this, Density);
 
             _treeAdapter.SetRows (rows);
+
+            // фаза S11b: выбор (первичный узел и весь набор) обязан переживать пересборку списка —
+            // `NbtTreeRow` создаются заново, а подсветка держится на `_selected` и на путях набора.
+            SyncSelectionChrome ();
 
             int expanded = NbtTreeAdapter.CountExpanded (rows);
             int maxDepth = NbtTreeAdapter.MaxDepth (rows);
@@ -1274,6 +1517,182 @@ namespace NBTExplorer.Android
             }
 
             return false;
+        }
+
+        // ---- скриптовый вход `nbte-act`: операции фазы S11b (выбор и пакетное удаление) ----
+        //
+        // Вид фазы S11b БЕЗ узлового поиска общим путём: у `selectclear`/`deleteselected` второго
+        // поля нет, а путь четырёх остальных видов — член НАБОРА выбора, а не объект операции.
+        private static bool IsBatchKind (string kind)
+        {
+            switch (kind) {
+                case "selectadd":
+                case "selectdel":
+                case "selecttoggle":
+                case "selectprimary":
+                case "selectclear":
+                case "deleteselected":
+                    return true;
+            }
+
+            return false;
+        }
+
+        // `selectadd|selectdel|selecttoggle|selectprimary:<nodePath>` и `selectclear` — операция над
+        // набором выбора. Модель при этом только разыменовывается (обязательный `Expand()` внутри
+        // `FindByPath`), но НЕ мутируется: удаление делает отдельное ядро `deleteselected`.
+        //
+        // Набор — живое поле `_selection`, а НЕ снимок `scope.SelectedPaths`: `select*` и
+        // `deleteselected` идут в ОДНОМ рабочем потоке прогона, и добавленное `selectadd:` обязано
+        // быть видно следующему за ним `deleteselected:`. Пересборка списка при этом не нужна
+        // (`Rebuild = false`): после скриптового прогона дерево пересобирается в `FinishOpen`, и
+        // именно там `RebuildTree` → `SyncSelectionChrome` ставит подсветку всех выбранных строк.
+        // Политика печати скриптовых команд выбора — РОВНО по исходу операции (фаза S11b,
+        // дефект-фикс по смоку: булев «false = отказ» смешивал «менять нечего» и «узла нет в
+        // наборе», из-за чего `selectprimary` по уже первичному пути печатал ложный
+        // `NBTE-FAIL … not in selection` и строка состояния пропадала):
+        //
+        //   Applied         → ровно ОДНА строка состояния `NBTE-SELECT … action=<токен> …` с
+        //                     актуальными `count=`/`primary=`/`paths=`, `Failed = false`;
+        //   NoChange        → строка состояния ТОЖЕ печатается (это честное подтверждение ТЕКУЩЕГО
+        //                     состояния: набор и первичный узел уже такие, как запрошено), но БЕЗ
+        //                     NBTE-FAIL и с заметкой `already selected: …` / `primary already set: …`
+        //                     / `selection already empty`; `Failed = false`;
+        //   NotInSelection  → ОДНА `NBTE-FAIL … not in selection: <путь>`, `Failed = true`, строки
+        //                     состояния НЕТ (набор не менялся, печатать «новое состояние» =
+        //                     выдавать отказ за успех);
+        //   InvalidArgument → прежний диагноз `node path is required: <вид>`, `Failed = true`.
+        //
+        // Правило «одна строка на что», таким образом: ОДНА строка состояния (или ОДНА NBTE-FAIL)
+        // на каждую скриптовую команду `select*`. Интерактивные сбросы (`ClearSelection`,
+        // смена документа) при `NoChange` строку НЕ печатают — они не события пользователя.
+        private ActionOutcome SelectCore (ScriptScope scope, string kind, string path)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            DataNode doc = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+            string docPath = (scope != null && !string.IsNullOrEmpty (scope.DocPath))
+                ? scope.DocPath
+                : DocumentProbePath (doc);
+
+            outcome.Rebuild = false;
+
+            if (kind == "selectclear") {
+                SelectionOp cleared = _selection.Clear ();
+
+                _selected = null;
+
+                PrintSelectionState (docPath, NbtProbeLog.SelOpClear, null);
+
+                outcome.Note = (cleared == SelectionOp.Applied)
+                    ? "selection cleared"
+                    : "selection already empty";
+
+                return outcome;
+            }
+
+            if (string.IsNullOrEmpty (path)) {
+                NbtProbeLog.Failure ("nbte-act " + kind, "node path is required: " + kind);
+                outcome.Failed = true;
+                outcome.Note = "select refused: node path is required";
+                return outcome;
+            }
+
+            DataNode node = FindNodeByPath (doc, path);
+
+            if (node == null) {
+                // диагноз уже напечатан `FindNodeByPath` (`node not found: <путь>`)
+                outcome.Failed = true;
+                outcome.Note = "select refused: node not found: " + path;
+                return outcome;
+            }
+
+            string token;
+            SelectionOp op;
+
+            switch (kind) {
+                case "selectadd":
+                    op = _selection.Add (path);
+                    token = NbtProbeLog.SelOpAdd;
+                    break;
+
+                case "selectdel":
+                    // пути нет в наборе → `NotInSelection` (отказ), а НЕ «ничего не изменилось»:
+                    // прежняя булева семантика печатала здесь строку `action=remove`, которой быть
+                    // не должно
+                    op = _selection.Remove (path);
+                    token = NbtProbeLog.SelOpRemove;
+                    break;
+
+                case "selecttoggle":
+                    op = _selection.Toggle (path);
+                    token = NbtProbeLog.SelOpToggle;
+                    break;
+
+                default:
+                    // `selectprimary`: состав набора НЕ меняется, меняется только первичный узел.
+                    // Сделать первичным невыбранный тег нельзя (иначе `Edit`/`Copy`/`Paste`
+                    // работали бы над тем, что не подсвечено) → `NotInSelection`; если узел УЖЕ
+                    // первичный → `NoChange` (состояние корректно, отказа нет)
+                    op = _selection.TrySetPrimary (path);
+                    token = NbtProbeLog.SelOpPrimary;
+                    break;
+            }
+
+            if (op == SelectionOp.NotInSelection) {
+                NbtProbeLog.Failure (docPath, "not in selection: " + path);
+                outcome.Failed = true;
+                outcome.Note = kind + " refused (not in selection): " + path;
+                return outcome;
+            }
+
+            if (op == SelectionOp.InvalidArgument) {
+                NbtProbeLog.Failure ("nbte-act " + kind, "node path is required: " + kind);
+                outcome.Failed = true;
+                outcome.Note = "select refused: node path is required";
+                return outcome;
+            }
+
+            // Первичный узел набора обязан совпадать с `_selected`, иначе одиночные операции
+            // (`Edit`/`Rename`/`Copy`/`Cut`/`Paste`) поедут не туда. Поток тот же, что и у остальных
+            // полей прогона; UI-подсветка ставится позже — в `RebuildTree`.
+            _selected = PrimaryNodeForScript (doc, node, path);
+
+            PrintSelectionState (docPath, token, path);
+
+            if (op == SelectionOp.NoChange)
+                outcome.Note = (kind == "selectprimary")
+                    ? ("primary already set: " + path)
+                    : ("already selected: " + path);
+            else
+                outcome.Note = "selection: " + token + " " + path + " (" + _selection.Count + " selected)";
+
+            return outcome;
+        }
+
+        // Первичный узел после скриптовой операции выбора: если набор пуст — `null`, если первичный
+        // узел и есть обработанный путь — уже разыменованный узел, иначе путь ищется в дереве
+        // (`FindByPath` раскрыл родителей, поэтому узел разыменовывается).
+        private DataNode PrimaryNodeForScript (DataNode doc, DataNode touched, string touchedPath)
+        {
+            string primary = _selection.Primary;
+
+            if (string.IsNullOrEmpty (primary))
+                return null;
+
+            if (primary == touchedPath)
+                return touched;
+
+            string error;
+
+            return NbtEditScript.FindByPath (doc, primary, out error);
+        }
+
+        // `deleteselected` — тот же путь, что у кнопки `Delete`: подтверждение, групповой гейт,
+        // схлопывание детей, цикл `DeleteNodeCore` и сводная `NBTE-BATCHDEL`. Набор берётся ЖИВОЙ
+        // (тот же рабочий поток), как и в `SelectCore` выше.
+        private ActionOutcome DeleteSelectedCore (ScriptScope scope)
+        {
+            return DeleteSelectionCore (scope, _selection.Paths ());
         }
 
         // `confirm:<action>` — явный вызов подтверждения по каноническому токену действия: ровно одна
@@ -1614,6 +2033,15 @@ namespace NBTExplorer.Android
                 state.CanDelete = node.CanDeleteNode;
             }
 
+            // ФАЗА S11b: когда выбрано НЕСКОЛЬКО тегов, `Delete` гейтится групповыми возможностями
+            // ровно тем же кодом, что и сама операция (`NbtBatchLogic.CanOperateOnNodesEx`:
+            // пересечение `GroupCapabilities`, отказ при смешивании флага `ElideChildren`,
+            // `SufficientCapabilities` при числе > 1). Десктоп делает то же ДО удаления:
+            // `NodeTreeController.cs:1053-1065` (`CanOperateOnSelection (Predicates.DeleteNodePred)`)
+            // включает или гасит пункт меню удаления. Одиночный выбор остаётся прежним
+            // `DataNode.CanDeleteNode` — совместимость S8 сохранена.
+            state.CanDelete = GroupDeleteAllowed (doc, scope, state.CanDelete);
+
             state.CanSave = (doc != null);
 
             // фаза S9b-2: searchable-флаг считается здесь, а не в обработчике клика:
@@ -1627,6 +2055,23 @@ namespace NBTExplorer.Android
             state.RulesSummary = RulesSummaryFor (rules);
 
             return state;
+        }
+
+        // Групповой допуск удаления (фаза S11b) — в том же рабочем потоке, что и остальной расчёт
+        // `ActionState`: план разыменовывает пути через `NbtEditScript.FindByPath`, а тот обязан
+        // вызывать `Expand()` на посещённых узлах (ленивое чтение модели), то есть трогает модель.
+        // Для уже выбранных тегов родителей эти узлы раскрыты самим деревом (иначе строк выбора не
+        // было бы в списке), поэтому раскрытие здесь — проверка «пути всё ещё существуют», а не
+        // новая работа. Число путей больше одного — единственный случай, когда гейт вообще может
+        // отказаться: десктопная `SufficientCapabilities` вызывается только при `Count > 1`.
+        private static bool GroupDeleteAllowed (DataNode doc, ScriptScope scope, bool singleAllowed)
+        {
+            List<string> paths = (scope != null) ? scope.SelectedPaths : null;
+
+            if (paths == null || paths.Count < 2)
+                return singleAllowed;
+
+            return NbtBatchLogic.BuildDeletePlan (doc, paths).IsExecutable;
         }
 
         private void ApplyActionState (ActionState state)
@@ -1870,16 +2315,41 @@ namespace NBTExplorer.Android
             RunModelAction ("cut", node, delegate (DataNode target) { return CutNodeCore (target); });
         }
 
+        // ФАЗА S11b: `Delete` удаляет ВЕСЬ набор выбора (одиночный выбор — частный случай того же
+        // пути) с подтверждением и групповым гейтом. Скриптовый `delete:<путь>` фазы S8 — по-прежнему
+        // атомарная операция БЕЗ подтверждения: её семантика и лог не тронуты (иначе все старые
+        // сценарии S8/S9 изменили бы свой лог).
         private void DoDelete ()
         {
-            DataNode node = _selected;
-            if (node == null) {
+            ScriptScope scope = CaptureScope ();
+            List<string> paths = SelectionPathsSnapshot ();
+
+            if (paths.Count == 0) {
                 _statusNote = "no node selected";
                 SetSummary (BuildSummaryText ());
                 return;
             }
 
-            RunModelAction ("delete", node, delegate (DataNode target) { return DeleteNodeCore (target); });
+            RunModelAction ("delete", _selected, delegate (DataNode target) {
+                return DeleteSelectionCore (scope, paths);
+            });
+        }
+
+        // Снимок набора выбора для удаления (UI-поток, чтения модели нет — только строки путей).
+        // Если набор пуст, но первичный узел выбран (например, курсором поиска), удаляется он один:
+        // именно это и показывает пользовательская подсветка.
+        private List<string> SelectionPathsSnapshot ()
+        {
+            List<string> paths = _selection.Paths ();
+
+            if (paths.Count == 0 && _selected != null) {
+                string path = NodePathOf (_selected);
+
+                if (!string.IsNullOrEmpty (path))
+                    paths.Add (path);
+            }
+
+            return paths;
         }
 
         private void DoSave ()
@@ -2073,10 +2543,21 @@ namespace NBTExplorer.Android
         {
             ActionOutcome outcome = new ActionOutcome ();
 
+            // ФАЗА S11b (дефект-фикс по смоку на устройстве): ПУТЬ СНИМАЕТСЯ ДО ЛЮБОЙ МУТАЦИИ
+            // МОДЕЛИ. `DataNode.DeleteNode ()` ОТКРЕПЛЯЕТ узел (`Parent = null`), а `NodePath`
+            // откреплённого узла легаси-модель строит как `/*` (цепочки родителей больше нет).
+            // Десктоп путь после удаления не печатает (у него есть `TreeNode`), а нашему логу
+            // удалённый тег обязан называть: иначе (а) идентификатор тега теряется, (б) элизация
+            // «родитель + потомки» неотличима от удаления нескольких отдельных тегов, (в) ветка
+            // отказа (`result=cancel`, где пути настоящие) расходится с веткой успеха.
+            // Формат `NBTE-DELETE <nodePath> result=ok|fail|cancel` НЕ меняется — меняется только
+            // МОМЕНТ снятия пути; модель (`NodePath`/`DeleteNode`) не тронута.
+            string path = NodePathOf (node);
+
             if (!node.CanDeleteNode) {
-                NbtProbeLog.Delete (node, "fail");
+                NbtProbeLog.Delete (path, "fail");
                 outcome.Failed = true;
-                outcome.Note = "delete refused (not deletable): " + node.NodePath;
+                outcome.Note = "delete refused (not deletable): " + path;
                 return outcome;
             }
 
@@ -2086,20 +2567,133 @@ namespace NBTExplorer.Android
             } catch (Exception e) {
                 // Зафиксированный автотестами легаси-дефект: у cubic-чанка `CanDeleteNode == true`,
                 // но `DeleteNode()` бросает NRE, потому что `RegionParent == null` (report.md §6).
-                NbtProbeLog.Delete (node, "fail");
-                NbtProbeLog.Failure (node.NodePath, "delete: " + e.GetType ().Name + ": " + e.Message);
+                // Печатаем ПРЕЖНИЙ снимок пути: после исключения состояние узла непредсказуемо
+                // (узел мог быть откреплён уже частично), повторное чтение `NodePath` дало бы `/*`.
+                NbtProbeLog.Delete (path, "fail");
+                NbtProbeLog.Failure (path, "delete: " + e.GetType ().Name + ": " + e.Message);
                 outcome.Failed = true;
-                outcome.Note = "DELETE FAILED " + node.NodePath;
+                outcome.Note = "DELETE FAILED " + path;
                 return outcome;
             }
 
-            NbtProbeLog.Delete (node, ok ? "ok" : "fail");
+            NbtProbeLog.Delete (path, ok ? "ok" : "fail");
 
             if (ok)
                 outcome.DropSelection = true;
 
             outcome.Failed = !ok;
-            outcome.Note = ok ? ("deleted: " + node.NodePath) : ("delete refused: " + node.NodePath);
+            outcome.Note = ok ? ("deleted: " + path) : ("delete refused: " + path);
+
+            return outcome;
+        }
+
+        // ---- фаза S11b: пакетное удаление набора выбора (рабочий поток) ----
+        //
+        // Порядок шагов фиксирован контрактом логов:
+        //   1) подтверждение (`ConfirmDelete`) и РОВНО одна строка `NBTE-DELCONFIRM` — ДО строк
+        //      удаления и при `count == 1`, и для пакета;
+        //   2) при отказе — прежние строки удаления с новым значением `result=cancel` по каждому
+        //      ЗАПРОШЕННОМУ тегу (узлы не тронуты) и одна сводная `NBTE-BATCHDEL result=cancel`
+        //      для пакета;
+        //   3) при согласии — план `NbtBatchLogic.BuildDeletePlan`: разыменование путей от корня
+        //      документа с обязательным `Expand()`, групповой гейт (пересечение `GroupCapabilities`,
+        //      отказ при смешивании `ElideChildren`, `SufficientCapabilities` при числе > 1) и
+        //      схлопывание детей. Причины отказа — в `NBTE-FAIL`;
+        //   4) цикл удаления ТЕМ ЖЕ `DeleteNodeCore`, что и для одиночного `delete:` (формат
+        //      `NBTE-DELETE` не изменён), и одна сводная строка `NBTE-BATCHDEL` — только когда
+        //      выбор больше одного тега.
+        //
+        // Подтверждение и мутации модели идут в одном рабочем потоке (`RunModelAction`), окно
+        // публикуется через `RunOnUiThread`, UI-поток не блокируется (§6 фазы S8).
+        private ActionOutcome DeleteSelectionCore (ScriptScope scope, IList<string> paths)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            DataNode doc = (scope != null && scope.DocRoot != null) ? scope.DocRoot : DocumentNode ();
+            string docPath = (scope != null && !string.IsNullOrEmpty (scope.DocPath))
+                ? scope.DocPath
+                : DocumentProbePath (doc);
+
+            int requested = (paths != null) ? paths.Count : 0;
+
+            if (requested == 0) {
+                // спрашивать не о чём: пустого набора подтверждение не имеет (иначе окно с пустым
+                // вопросом), диагноз — одна NBTE-FAIL
+                NbtProbeLog.Failure ((docPath ?? "-"), "delete refused: no nodes selected");
+                outcome.Failed = true;
+                outcome.Note = "delete refused: selection is empty";
+                return outcome;
+            }
+
+            if (_formHost == null) {
+                NbtProbeLog.Failure ((docPath ?? "-"), "delete: form host is not ready");
+                outcome.Failed = true;
+                outcome.Note = "delete refused: form host is not ready";
+                return outcome;
+            }
+
+            // 1. подтверждение — ДО всякого обращения к модели. Десктоп вопроса не задаёт вовсе
+            //    (`DeleteSelection ()` → гейт групп и сразу цикл), так что это Android-дополнение.
+            bool accepted = _formHost.ConfirmDelete (requested);
+
+            NbtProbeLog.DeleteConfirm (docPath, requested, accepted);
+
+            if (!accepted) {
+                // 2. отказ: ни один узел не тронут, но каждый запрошенный тег зафиксирован прежней
+                //    строкой удаления с `result=cancel` — иначе лог молчал бы о попытке удаления
+                foreach (string path in paths)
+                    NbtProbeLog.Delete (path, NbtProbeLog.DelResultCancel);
+
+                if (requested > 1)
+                    NbtProbeLog.BatchDelete (docPath, false, requested, 0, 0, 0, "cancel");
+
+                outcome.Rebuild = false;
+                outcome.Failed = false;
+                outcome.Note = "delete cancelled: " + requested + " tag(s)";
+                return outcome;
+            }
+
+            // 3. план удаления: тот же групповой гейт, что у десктопного
+            //    `DeleteNode (IList<TreeNode>)` (`NodeTreeController.cs:299-324`)
+            NbtBatchLogic.DeletePlan plan = NbtBatchLogic.BuildDeletePlan (doc, paths);
+
+            for (int i = 0; i < plan.Blocked.Count; i++)
+                NbtProbeLog.Failure (docPath, plan.Blocked[i]);
+
+            if (!plan.IsExecutable) {
+                if (requested > 1)
+                    NbtProbeLog.BatchDelete (docPath, true, requested, 0, 0, plan.Elided, "fail");
+
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "delete refused: " + ((plan.Blocked.Count > 0) ? plan.Blocked[0] : ("group not deletable (" + plan.Refusal + ")"));
+                return outcome;
+            }
+
+            // 4. цикл удаления. Десктоп при этом обновляет текст родителя (`UpdateNodeText`),
+            //    здесь роль той же операции выполняет пересборка плоского списка (`Rebuild`)
+            for (int i = 0; i < plan.Targets.Count; i++) {
+                ActionOutcome one = DeleteNodeCore (plan.Targets[i]);
+
+                if (one.Failed)
+                    plan.Failed++;
+                else
+                    plan.Deleted++;
+            }
+
+            if (requested > 1) {
+                string result = NbtBatchLogic.ResultToken (true, plan.GatePassed, requested,
+                                                          plan.Deleted, plan.Failed, plan.Elided);
+
+                NbtProbeLog.BatchDelete (docPath, true, requested, plan.Deleted, plan.Failed, plan.Elided, result);
+            }
+
+            outcome.Rebuild = true;
+            outcome.DropSelection = true;
+            outcome.Failed = plan.Failed > 0;
+            outcome.Note = "deleted: " + plan.Deleted + " of " + requested
+                           + ((plan.Elided > 0) ? (" (" + plan.Elided + " elided)") : "")
+                           + ((plan.Failed > 0) ? (", failed: " + plan.Failed) : "");
 
             return outcome;
         }
@@ -2131,21 +2725,33 @@ namespace NBTExplorer.Android
         {
             ActionOutcome outcome = new ActionOutcome ();
 
+            // ФАЗА S11b (дефект-фикс по смоку): СНИМОК ПУТИ И ИМЕНИ ДО МУТАЦИИ. Легаси
+            // `TagDataNode.CutNode ()` (TagDataNode.cs:283-291) НЕ ТОЛЬКО кладёт тег в буфер, но и
+            // ОТКРЕПЛЯЕТ узел от родителя (`TagParent.DeleteTag (Tag)` + `Parent.Nodes.Remove (this)`).
+            // Поэтому после вызова `NodePath` превращается в `/*`, а имя узла (оно берётся из
+            // контейнера) становится пустым → в логе было `NBTE-CLIP action=cut node=/* name=-`.
+            // Формат `NBTE-CLIP action=… node=… name=… type=… result=…` не меняется; модель не
+            // тронута. `type` открепление не ломает (тег живёт в буфере), но снимается там же, где
+            // и путь, чтобы вся строка описывала ОДИН и тот же момент времени.
+            string path = NodePathOf (node);
+            string name = NodeNameOf (node);
+            string type = TagTypeNameOf (node);
+
             bool ok;
             try {
                 ok = node.CanCutNode && node.CutNode ();
             } catch (Exception e) {
-                NbtProbeLog.Failure (node.NodePath, "cut: " + e.GetType ().Name + ": " + e.Message);
+                NbtProbeLog.Failure (path, "cut: " + e.GetType ().Name + ": " + e.Message);
                 ok = false;
             }
 
-            NbtProbeLog.Clipboard ("cut", node.NodePath, NodeNameOf (node), TagTypeNameOf (node), ok ? "ok" : "fail");
+            NbtProbeLog.Clipboard ("cut", path, name, type, ok ? "ok" : "fail");
 
             if (ok)
                 outcome.DropSelection = true;
 
             outcome.Failed = !ok;
-            outcome.Note = ok ? ("cut: " + node.NodePath) : ("cut refused: " + node.NodePath);
+            outcome.Note = ok ? ("cut: " + path) : ("cut refused: " + path);
 
             return outcome;
         }
@@ -2253,9 +2859,18 @@ namespace NBTExplorer.Android
             public string DocPath;        // путь открытия из `nbte-open` (тот же, что в NBTE-OPEN)
             public DataNode TagsRoot;     // тег-корень (`result.TagsRoot`/`_document.TagsRoot`)
             public DataNode Selection;    // выбранный в дереве узел или null
+
+            // фаза S11b: СНИМОК набора множественного выбора (пути) на момент вызова. Он нужен
+            // рабочему потоку, чтобы посчитать групповой гейт кнопки `Delete` без обращения к полю
+            // `_selection` (его меняет другой поток). Для скриптового входа снимок не используется:
+            // операции `select*` и `deleteselected` идут в том же рабочем потоке и читают живой
+            // набор, иначе `deleteselected` удалял бы набор, каким он был ДО `selectadd:` этого же
+            // прогона.
+            public List<string> SelectedPaths;
         }
 
-        // Снимок для интерактивных вызовов (S9b-2): поля `_document`/`_treeRoot`/`_selected`.
+        // Снимок для интерактивных вызовов (S9b-2): поля `_document`/`_treeRoot`/`_selected`
+        // (+ набор выбора фазы S11b).
         private ScriptScope CaptureScope ()
         {
             ScriptScope scope = new ScriptScope ();
@@ -2263,6 +2878,7 @@ namespace NBTExplorer.Android
             scope.TagsRoot = (_document != null) ? _document.TagsRoot : null;
             scope.DocPath = (_document != null) ? _document.FilePath : NodePathOf (scope.DocRoot);
             scope.Selection = _selected;
+            scope.SelectedPaths = _selection.Paths ();
 
             return scope;
         }
@@ -4413,6 +5029,24 @@ namespace NBTExplorer.Android
                 return !asked.Failed;
             }
 
+            // ФАЗА S11b: `selectadd/selectdel/selecttoggle/selectprimary/selectclear/deleteselected`
+            // — ядра своего домена. Общий `FindByPath` к ним неприменим: у `selectclear` и
+            // `deleteselected` пути нет вовсе, а путь четырёх остальных — это член НАБОРА выбора, а
+            // не объект операции (диагноз `node not found:` описывал бы причину неверно). Разыменование
+            // такого пути ядро делает само — ровно тем же `FindByPath`, но с правильным диагнозом.
+            if (IsBatchKind (action.Kind)) {
+                // подтверждение удаления в скриптовом режиме отвечает авто-режим (как и остальные
+                // формы прогона): без `AutoReply` ядро пыталось бы показать окно из рабочего потока
+                if (action.Kind == "deleteselected" && _formHost != null)
+                    _formHost.SetAutoReply (new AndroidFormHost.AutoReply ());
+
+                ActionOutcome batch = (action.Kind == "deleteselected")
+                    ? DeleteSelectedCore (scope)
+                    : SelectCore (scope, action.Kind, action.Path);
+
+                return !batch.Failed;
+            }
+
             DataNode node = FindNodeByPath (root, action.Path);
 
             if (node == null) {
@@ -4523,6 +5157,15 @@ namespace NBTExplorer.Android
             // `uiautomator dump`. Строка печатается, пока открыт документ либо панель видна.
             if (_treeRoot != null || SearchPanelVisible ())
                 head = head + "\n" + SearchChromeText ();
+
+            // ФАЗА S11b: отдельная строка СОСТОЯНИЯ ВЫБОРА — ровно `selected: <N>`, пока открыт
+            // документ и список показывает дерево. Она НЕ в `_statusNote`: заметку затирает следующее
+            // действие, а число выбранных тегов обязано оставаться видимым — по нему смоук сверяет
+            // долгий тап (переключение), `selectclear`/выход из дерева (сброс до `selected: 0`) и то,
+            // сколько тегов пакетное удаление просит подтвердить. Чтение — только размер набора;
+            // обращений к модели здесь нет.
+            if (_treeRoot != null && _treeMode)
+                head = head + "\n" + "selected: " + _selection.Count;
 
             // фаза S9b: ОТДЕЛЬНАЯ строка прогресса поиска (`search <mode> '<query>': <N> matches,
             // cursor <path>`). В `_statusNote` её держать нельзя: заметка перезаписывается следующим
