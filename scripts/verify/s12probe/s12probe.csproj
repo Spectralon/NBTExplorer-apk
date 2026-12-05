@@ -1,0 +1,93 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S12a (вне solution; в сборку продукта не входит): перемещение тегов
+    ВВЕРХ/ВНИЗ внутри упорядоченного контейнера — ЧИСТЫЙ слой `NbtMoveLogic`, формат `NBTE-MOVE`,
+    разбор скриптового входа `nbte-act moveup:`/`movedown:` и ПРОВОДКА S12a-2 в `MainActivity`
+    (кнопки `Move up`/`Move down`, единое ядро `MoveNodeCore`, диспетчер `nbte-act`, коррекция
+    путей набора выбора `NbtSelection.TryReplacePath`, ресурсные подписи). Зонд проверяет ОБЕ
+    половины: чистый слой и присутствие проводки в активности (эталонный размер MainActivity.cs
+    включительно).
+
+    ЭТАЛОН переноса — десктоп (только чтение, десктоп не правится):
+      ..\..\..\NBTExplorer\Controllers\NodeTreeController.cs:499-527  MoveNodeUp/MoveNodeDown
+      (гейт `CanMoveNodeUp/Down` → `ChangeRelativePosition (±1)`; при false — никаких побочных
+      эффектов), :529-535 `MoveSelectionUp/Down` (операция ОДИНОЧНАЯ), :1002-1012
+      `Predicates.MoveNodeUpPred/MoveNodeDownPred`, :1053-1065 + :1067-1094 `CanOperateOnSelection`
+      / `CanOperateOnNodesEx` (групповой гейт МЕНЮ), ..\..\..\NBTExplorer\Windows\MainForm.cs:541-542
+      (меню `MoveUp`/`MoveDown`).
+    Модель (`NBTModel/**`) НЕ правится ни строкой; это отдельно доказывают эталонные sha256
+    `NBTModel.dll` (секция 7).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
+    алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs     — ЧИСТЫЙ слой фазы S12a: `MoveOp`
+                                                         (Applied/NotReorderable/OutOfRange/NodeNotFound/
+                                                         InvalidArgument), нормализация направления,
+                                                         порт предикатов `MoveNodeUpPred`/`MoveNodeDownPred`,
+                                                         чтение индекса ДО мутации, исполнитель `TryMove`
+                                                         и тексты/токены отказа;
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs      — печататель `Move` и эталонный регэксп `MoveRx`
+                                                         (прежние форматы не тронуты);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs    — разбор `nbte-act`: `MoveKinds` (2 вида),
+                                                         `IsMoveKind`, полный `AllKinds` = 29;
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs    — слой фазы S11b (сверка, что он не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs  — слой фазы S11a (сверка, что он не затронут);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs     — слой фазы S8 (сверка, что он не затронут).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники собирает
+    net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся), поэтому
+    формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) матрица `IsOrderedContainer`/`CanReoderNode`/`CanMoveNodeUp`/`CanMoveNodeDown`
+    и предикатов-обёрток на НАСТОЯЩИХ узлах копий `level.dat` и `r.0.0.mca` (включая корень документа,
+    чанок и `Level` — зафиксировано фактическое значение); 2) `TryMove`: успех, первый-вниз и
+    последний-вверх → `OutOfRange`, неупорядоченный контейнер и не-теговый узел → `NotReorderable`,
+    `null` и неразыменованный путь → `NodeNotFound`, нулевое смещение и неизвестное направление →
+    `InvalidArgument`, токены и тексты отказа; 3) фактическое поведение модели: порядок тегов после
+    перемещения (дамп значений/имён ДО и ПОСЛЕ, в том числе через `Save()` + перечитывание файла),
+    `Parent.IsModified == true` (это и есть легаси-`IsParentModified`) при `IsModified == false`
+    у перемещённого узла, и полный отсутствие изменений при отказе; 4) whitelist и разбор `nbte-act`
+    (`AllKinds` = 29, `KnownKinds` = 18 не изменился, `MoveKinds`, `IsMoveKind`, отказ неизвестного
+    вида, пустой путь); 5) формат `NBTE-MOVE` ЭТАЛОННЫМ печатателем + строгость `MoveRx` (чужой
+    `dir=`, лишние и пропущенные поля, похожие префиксы, чужие форматы) + санитайз + неприкосновенность
+    прежних форматов; 6) дисциплина исходников (в `NbtMoveLogic.cs` нет `Android.` и литералов логов,
+    литерал `NBTE-MOVE` только в `NbtProbeLog.cs`, `MoveKinds`/`IsMoveKind` в `NbtEditScript.cs`,
+    ПРОВОДКА S12a-2 в `MainActivity.cs` ПРИСУТСТВУЕТ: `case "moveup"`/`case "movedown"`, единое ядро
+    `MoveNodeCore`, `DoMoveUp`/`DoMoveDown`, кнопки из ресурсов, вход в `SetActionsEnabled`, вызов
+    `TryReplacePath`, эталонный размер MainActivity.cs; csproj без пакетов); 8a) коррекция путей набора
+    выбора: `NbtSelection.TryReplacePath` (замена, `Primary`, `Version`, отказ при отсутствии старого
+    пути, запрет дублей) + сценарий «`Pos/1` вверх → набор хранит `Pos/0`, а не висячий `Pos/1`»;
+    8b) ресурсы (две новые подписи `Move up`/`Move down` без коллизий полного `text=`) и политика
+    «один выбран — можно, группа — нельзя» (текстовая дисциплина гейта + предикаты слоя и
+    `SufficientCapabilities` на копии фикстуры); 7) эталонные sha256 `NBTModel.dll`
+    (модель не менялась) и побайтовая неизменность исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s12work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с дефисами по
+    бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` / `RESULT: FAIL (n)`; код возврата =
+    число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s12probe</AssemblyName>
+    <RootNamespace>S12Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

@@ -42,6 +42,11 @@ namespace NBTExplorer.Android
     //   NBTE-DELCONFIRM <docPath> count=<N> result=ok|cancel
     //   NBTE-BATCHDEL <docPath> confirm=<ok|cancel> requested=<N> deleted=<N> failed=<N> elided=<N> result=<ok|partial|cancel|fail>
     //
+    // Новая строка фазы S12a (перемещение тега внутри упорядоченного контейнера) — добавлена БЕЗ
+    // изменения перечисленных выше форматов; её печататель и эталонный регэксп — ниже, в блоке
+    // «фаза S12a»:
+    //   NBTE-MOVE <nodePath> dir=<up|down> old=<i> new=<i> result=<ok|fail>[ error=<токен>]
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -436,6 +441,50 @@ namespace NBTExplorer.Android
         // Токен отказа подтверждения удаления для прежнего формата строк удаления (`result=cancel`).
         public const string DelResultCancel = "cancel";
 
+        // ----- фаза S12a: перемещение тега ВВЕРХ/ВНИЗ внутри упорядоченного контейнера -----
+        //
+        //   NBTE-MOVE <nodePath> dir=<up|down> old=<i> new=<i> result=<ok|fail>[ error=<токен>]
+        //       РОВНО ОДНА строка на КАЖДУЮ попытку перемещения (в том числе отказную — отказ тоже
+        //       должен быть виден, иначе «кнопка не сработала» неотличима от «кнопки нет»). Строка
+        //       одиночной операции: группового перемещения ни десктоп, ни Android не делают
+        //       (`NodeTreeController.cs:529-535`, `DataNode.ReorderNodeCapabilities` = `Single`).
+        //   поля:
+        //     `<nodePath>` — ПУТЬ ПЕРЕМЕЩАЕМОГО УЗЛА ДО мутации (`DataNode.NodePath`, например
+        //          `/level.dat/Data/Player/Pos/1`). Снимается ДО, потому что у детей упорядоченного
+        //          контейнера имя сегмента — это ИНДЕКС (`TagDataNode.cs:217-229`), и после успеха путь
+        //          уже другой. Санитайз как у всех строк S8…S11b (пробел → `_`, перевод строки → `¶`),
+        //          пустое/null → `-`;
+        //     `dir=` — направление: `up` = к началу контейнера (`ChangeRelativePosition (-1)`),
+        //          `down` = к концу (`+1`); канонический алфавит — `NbtMoveLogic.DirUp`/`DirDown`
+        //          (ровно то же, что печатает `NbtMoveLogic.DirectionToken`). Иное значение — ошибка
+        //          вызывающей стороны: она обязана отказать через `NBTE-FAIL`, а не печатать сюда;
+        //     `old=`/`new=` — позиция узла в контейнере ДО и ПОСЛЕ. Снимаются ДО мутации; при отказе
+        //          `new=` = ЗАПРОШЕННАЯ позиция (для границы ряда она вне `[0, TagCount)` — по ней и
+        //          видно, о какой границе речь), а `old=` = `-1` означает «индекс снять было нечего»
+        //          (не тег / нет упорядоченного родителя / узла нет вовсе). Поэтому поля — `-?\d+`;
+        //     `result=` — `ok` = модель выполнила перемещение (`ChangeRelativePosition` вернул `true`),
+        //          `fail` = нет; при `fail` модель НЕ тронута (десктопная дисциплина
+        //          `NodeTreeController.cs:499-527`: при отказе — никаких побочных эффектов);
+        //     `error=` — только при `fail`: короткий токен БЕЗ пробелов из
+        //          `NbtMoveLogic.ErrorToken` (`notreorderable` — нельзя перемещать в принципе,
+        //          `outrange` — упёрлось в границу, `notfound` — узла нет, `baddirection` — направления
+        //          нет). Разделение двух разных отказов обязательно: булева подмена «всё одно fail»
+        //          скрывала причину ещё в фазе S11b.
+        //   Строка НЕ является строкой изменения дерева: перечитывание/пересборка списка — обязанность
+        //   вызывающего кода при `result=ok` (десктоп: `RefreshChildNodes` + `OnSelectionInvalidated`,
+        //   `:509-510`).
+        //     ^NBTE-MOVE (\S+) dir=(up|down) old=(-?\d+) new=(-?\d+) result=(ok|fail)(?: error=([a-z]+))?$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в настоящем
+        // файле; в `MainActivity.cs` / `NbtMoveLogic.cs` — только вызовы печатателя и тексты отказа
+        // (проверяет зонд `scripts\verify\s12probe`).
+
+        // Эталонный шаблон строки перемещения (тот же текст, что в комментарии выше).
+        public const string MovePattern = @"^NBTE-MOVE (\S+) dir=(up|down) old=(-?\d+) new=(-?\d+) result=(ok|fail)(?: error=([a-z]+))?$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
+        public static readonly Regex MoveRx = new Regex (MovePattern, RegexOptions.CultureInvariant);
+
 
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
@@ -605,6 +654,28 @@ namespace NBTExplorer.Android
         public static void Delete (string nodePath, string result)
         {
             Info ("NBTE-DELETE " + Safe (Fallback (nodePath, "-")) + " result=" + Safe (Fallback (result, "fail")));
+        }
+
+        // ----- фаза S12a: печататель строки перемещения (формат — см. блок «фаза S12a» выше) ----
+        //
+        // Строка ОДИНОЧНОЙ операции: перемещение всегда выполняется над одним узлом (десктоп — так же,
+        // `NodeTreeController.cs:529-535`), сводной строки у фазы нет. `nodePath` — путь узла ДО
+        // мутации, `oldIndex`/`newIndex` — позиции ДО и ПОСЛЕ (при отказе `newIndex` = запрошенная
+        // позиция, `-1` = «индекс снять было нечего»); `error` — короткий токен из
+        // `NbtMoveLogic.ErrorToken` (только при `fail`). Значения проходят тот же санитайз, что все
+        // строки S8…S11b: пробел → `_`, перевод строки → `¶`, пусто/null → `-`.
+        public static void Move (string nodePath, string dir, int oldIndex, int newIndex, bool ok, string error)
+        {
+            string line = "NBTE-MOVE " + Safe (Fallback (nodePath, "-"))
+                          + " dir=" + Safe (Fallback (dir, "-"))
+                          + " old=" + oldIndex.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " new=" + newIndex.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + (ok ? "ok" : "fail");
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
         }
 
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.

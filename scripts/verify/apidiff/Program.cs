@@ -1,5 +1,5 @@
 // .tmp/apidiff — сверка публичного API новой (vendored, net8.0) Substrate с легаси-бинарём References\Substrate.dll.
-// Только мета데이터 (PEReader), выполнение кода нет. Аргументы: <legacy.dll> <modern.dll> [фильтр по namespace/type]
+// Только метаданные (PEReader), выполнение кода нет. Аргументы: <legacy.dll> <modern.dll> [фильтр по namespace/type]
 using System;
 using System.Collections.Generic;
 using System.IO;

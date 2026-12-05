@@ -217,6 +217,15 @@ namespace NBTExplorer.Android
         private Button _saveAction;
         private Button _doneAction;
 
+        // ФАЗА S12a-2: кнопки перемещения тега ВВЕРХ/ВНИЗ внутри упорядоченного контейнера
+        // (третий ряд `_actionPanel`). Одиночные операции — по десктопному канону
+        // `NodeTreeController.cs:529-535` (`MoveSelectionUp ()` = `MoveNodeUp (SelectedNode)`);
+        // при множественном выборе гасятся групповым гейтом меню (см. `CaptureActionState`).
+        // Активность — из `ActionState.CanMoveUp`/`CanMoveDown` (рабочий поток), гашение на время
+        // рабочего потока — через `SetActionsEnabled` (иначе остались бы кликабельными).
+        private Button _moveUpAction;
+        private Button _moveDownAction;
+
         // Панель поиска фазы S9b-2. Кнопка `Search` — отдельным рядом (как `Storage access`): в ряд
         // навигации она не влезает, а девять кнопок панели действий S8 трогать нельзя. Сама панель
         // скрыта (`ViewStates.Gone`) до нажатия `Search`; `Close` прячет её, НЕ сбрасывая состояние
@@ -647,6 +656,18 @@ namespace NBTExplorer.Android
             _doneAction = MakeAction (actions2, Resource.String.act_done, delegate { DoDone (); });
 
             _actionPanel.AddView (actions2);
+
+            // РЯД ПЕРЕМЕЩЕНИЯ (фаза S12a-2): отдельным третьим рядом, а не в `actions2` — ряды S8
+            // (5 + 4 кнопки) уже размечены под смоук-координаты, а две широкие подписи
+            // `Move up`/`Move down` в шестикнопочный ряд влезли бы с обрезкой. Тот же `MakeAction`
+            // (подпись из strings.xml, по умолчанию выключена, вес 1): неактивные кнопки видимы.
+            LinearLayout actions3 = new LinearLayout (this);
+            actions3.Orientation = Orientation.Horizontal;
+
+            _moveUpAction = MakeAction (actions3, Resource.String.act_move_up, delegate { DoMoveUp (); });
+            _moveDownAction = MakeAction (actions3, Resource.String.act_move_down, delegate { DoMoveDown (); });
+
+            _actionPanel.AddView (actions3);
 
             root.AddView (_actionPanel);
 
@@ -1878,6 +1899,13 @@ namespace NBTExplorer.Android
             public bool CanDelete;
             public bool CanSave;
 
+            // фаза S12a-2: перемещение вверх/вниз выбранного узла. Считается ТОЛЬКО в рабочем потоке
+            // (обёртки `NbtMoveLogic.MoveNodeUpPred`/`MoveNodeDownPred` читают модельные
+            // `CanMoveNodeUp`/`CanMoveNodeDown`) и ТОЛЬКО для одиночного выбора: групповой гейт
+            // десктопа для перемещения всегда отказывает (см. комментарий в `CaptureActionState`).
+            public bool CanMoveUp;
+            public bool CanMoveDown;
+
             // фаза S9b-2: есть ли у открытого документа КОРЕНЬ ПОИСКА (`CanSearchNode` выбранного
             // узла / тег-корня / узла документа) — по этому флагу активна кнопка `Search`.
             public bool CanSearch;
@@ -2042,6 +2070,26 @@ namespace NBTExplorer.Android
             // `DataNode.CanDeleteNode` — совместимость S8 сохранена.
             state.CanDelete = GroupDeleteAllowed (doc, scope, state.CanDelete);
 
+            // ФАЗА S12a-2: активность `Move up`/`Move down` — ПЕРЕНОС ДЕСКТОПНОЙ СЕМАНТИКИ КАСТЬ.
+            // Одиночный узел: десктопный гейт меню `MainForm.cs:541-542`
+            // (`CanOperateOnSelection (Predicates.MoveNodeUpPred)`) для одного узла сводится к
+            // `DataNode.CanMoveNodeUp`/`CanMoveNodeDown` — сюда те же значения несут обёртки
+            // `NbtMoveLogic.MoveNodeUpPred`/`MoveNodeDownPred` (порт `NodeTreeController.cs:1002-1012`).
+            // ГРУППА: перемещаемый флаг узла — `ReorderNodeCapabilities` = `GroupCapabilities.Single`
+            // (`NBTModel\Data\Nodes\DataNode.cs:351-354`), а `Single == 0x0` (`NodeCapabilities.cs:24`),
+            // поэтому пересечение `caps &=` в `CanOperateOnNodesEx` (:1081) даёт `Single` и
+            // `SufficientCapabilities` (:1149-1165) при числе узлов > 1 ОТКАЗЫВАЕТ. Значит при
+            // множественном выборе (`_selection.Count > 1`) кнопки неактивны ДАЖЕ когда первичный
+            // узел двигается: группового API перемещения нет — это не недоделка, а точный перенос
+            // десктопного запрета (в отличие от удаления S11b, где `DeleteNodeCapabilities`
+            // содержит групповые флаги и группа проходима).
+            GroupCapabilities moveCaps;
+
+            if (node != null && !GroupMoveBlocked (scope)) {
+                state.CanMoveUp = NbtMoveLogic.MoveNodeUpPred (node, out moveCaps);
+                state.CanMoveDown = NbtMoveLogic.MoveNodeDownPred (node, out moveCaps);
+            }
+
             state.CanSave = (doc != null);
 
             // фаза S9b-2: searchable-флаг считается здесь, а не в обработчике клика:
@@ -2074,6 +2122,19 @@ namespace NBTExplorer.Android
             return NbtBatchLogic.BuildDeletePlan (doc, paths).IsExecutable;
         }
 
+        // Групповой запрет перемещения (фаза S12a-2) — ровно десктопная граница «узлов больше одного»
+        // (`NodeTreeController.cs:1090-1091`: `SufficientCapabilities` вызывается только при
+        // `Count > 1`, и для `caps = Single` она всегда отказывает). Разыменовывать пути и читать
+        // модель здесь НЕ нужно — в отличие от группового удаления, где план проверяет пересечение
+        // флагов каждого узла. Снимок `SelectedPaths` сделан на UI-потоке (`CaptureScope`), поэтому
+        // метод остаётся статическим и не трогает живое поле `_selection` из рабочего потока.
+        private static bool GroupMoveBlocked (ScriptScope scope)
+        {
+            List<string> paths = (scope != null) ? scope.SelectedPaths : null;
+
+            return paths != null && paths.Count > 1;
+        }
+
         private void ApplyActionState (ActionState state)
         {
             if (_editAction == null)
@@ -2087,6 +2148,12 @@ namespace NBTExplorer.Android
             _cutAction.Enabled = state.CanCut;
             _deleteAction.Enabled = state.CanDelete;
             _saveAction.Enabled = state.CanSave;
+
+            // фаза S12a-2: кнопки перемещения — из полей одиночного гейта, посчитанных рабочим
+            // потоком (при множественном выборе они уже `false`)
+            _moveUpAction.Enabled = state.CanMoveUp;
+            _moveDownAction.Enabled = state.CanMoveDown;
+
             _doneAction.Enabled = (_actionPanel != null && _actionPanel.Visibility == ViewStates.Visible);
 
             // фаза S9b-2: панель поиска обновляется ТОГДА ЖЕ, когда обновляется панель действий —
@@ -2111,6 +2178,13 @@ namespace NBTExplorer.Android
             _cutAction.Enabled = enabled;
             _deleteAction.Enabled = enabled;
             _saveAction.Enabled = enabled;
+
+            // фаза S12a-2: ОБЯЗАТЕЛЬНАЯ точка — новые кнопки обязаны гаснуть вместе с остальной
+            // панелью на время рабочего потока (`BeginBusy`), иначе тап по ним попал бы в модель
+            // во время чужой операции
+            _moveUpAction.Enabled = enabled;
+            _moveDownAction.Enabled = enabled;
+
             _doneAction.Enabled = enabled;
         }
 
@@ -2313,6 +2387,38 @@ namespace NBTExplorer.Android
             }
 
             RunModelAction ("cut", node, delegate (DataNode target) { return CutNodeCore (target); });
+        }
+
+        // ФАЗА S12a-2: `Move up`/`Move down` — ОДИНОЧНЫЕ команды, объект операции — первичный
+        // выбранный узел `_selected` (ровно десктопная цепочка `MainForm.cs:884-892` →
+        // `MoveSelectionUp ()` → `MoveNodeUp (SelectedNode)`, `NodeTreeController.cs:529-535`:
+        // и на десктопе при множественном выборе двигается ОДИН `SelectedNode`). Набор целиком здесь
+        // не участвует; при множественном выборе кнопки погашены групповым гейтом
+        // (`GroupMoveBlocked`), поэтому ход сюда с группы невозможен и отдельной проверки в
+        // обработчике нет — тот же порядок, что у `DoEdit`/`DoCopy`.
+        private void DoMoveUp ()
+        {
+            DataNode node = _selected;
+            if (node == null) {
+                _statusNote = "no node selected";
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            RunModelAction ("moveup", node, delegate (DataNode target) { return MoveNodeCore (target, NbtMoveLogic.OffsetUp); });
+        }
+
+        // То же вниз (`ChangeRelativePosition (+1)`), см. комментарий к `DoMoveUp`.
+        private void DoMoveDown ()
+        {
+            DataNode node = _selected;
+            if (node == null) {
+                _statusNote = "no node selected";
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            RunModelAction ("movedown", node, delegate (DataNode target) { return MoveNodeCore (target, NbtMoveLogic.OffsetDown); });
         }
 
         // ФАЗА S11b: `Delete` удаляет ВЕСЬ набор выбора (одиночный выбор — частный случай того же
@@ -2583,6 +2689,87 @@ namespace NBTExplorer.Android
 
             outcome.Failed = !ok;
             outcome.Note = ok ? ("deleted: " + path) : ("delete refused: " + path);
+
+            return outcome;
+        }
+
+        // NBTE-MOVE <nodePath> dir=up|down old=<i> new=<i> result=ok|fail [error=<token>]
+        //
+        // ЕДИНОЕ ядро перемещения для кнопок `Move up`/`Move down` и для `nbte-act
+        // moveup:`/`movedown:` (тот же образец, что `DeleteNodeCore`/`CutNodeCore`). Единственный
+        // исполнитель мутации — модель (`NbtMoveLogic.TryMove` → `ChangeRelativePosition (±1)`);
+        // при отказе модель НЕ тронута (десктопная дисциплина `NodeTreeController.cs:499-527`),
+        // поэтому `Rebuild = false` и пересборка плоского списка не печатает лишнюю NBTE-TREE.
+        // Исключения из модели сюда не долетают по своей природе (гейты сняты в слое), а любая
+        // нештатная ситуация ловится каркасом `RunModelAction`/`RunScriptedActions` — одна
+        // служебная NBTE-FAIL, и правило «один MOVE + одна FAIL» не нарушается.
+        private ActionOutcome MoveNodeCore (DataNode node, int offset)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            // ПУТЬ СНИМАЕТСЯ ДО ЛЮБОЙ МУТАЦИИ (урок §6 фазы S11b: у откреплённого узла NodePath
+            // становится `/*`; у перемещённого ребёнка TAG_List путь МЕНЯЕТСЯ — сегментом списка
+            // является индекс, `/…/Pos/1` после хода вверх становится `/…/Pos/0`, и это измерено
+            // s12probe). Строка лога и диагноз обязаны называть узел так, как он назывался в
+            // момент ЗАПРОСА операции.
+            string path = NodePathOf (node);
+            string dir = NbtMoveLogic.DirectionToken (offset);
+
+            if (dir == null) {
+                // смещения нет (`offset == 0`): поля `dir=` печатать нечем и формат `MoveRx` такую
+                // строку отвергает (доказано s12probe, секция 5) — исполнитель обязан отказаться ДО
+                // печати строки перемещения. В продукции ветка недосягаема: кнопки несут канон
+                // `OffsetUp`/`OffsetDown`, диспетчер — `MoveOffsetOf` видов `moveup`/`movedown` (= ±1)
+                NbtProbeLog.Failure ("move", NbtMoveLogic.ErrorText (NbtMoveLogic.MoveOp.InvalidArgument, path, null));
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "move refused: direction is required";
+                return outcome;
+            }
+
+            NbtMoveLogic.MoveOp op;
+            int oldIndex;
+            int newIndex;
+            bool ok = NbtMoveLogic.TryMove (node, offset, out op, out oldIndex, out newIndex);
+
+            // РОВНО ОДНА строка перемещения на операцию (формат живёт только в `NbtProbeLog.cs`);
+            // при успехе поля `error=` не печатается — печататель добавляет его только для непустого
+            // текста, сюда при `ok` передаётся `null`.
+            NbtProbeLog.Move (path, dir, oldIndex, newIndex, ok, ok ? null : NbtMoveLogic.ErrorToken (op));
+
+            if (!ok) {
+                // вторая строка — только человекочитаемый диагноз отказа (домен `move`); в самой
+                // NBTE-MOVE лежит короткий токен, различающий «нельзя в принципе» и «упёрлось в
+                // границу» — булева подмена причин запрещена уроком S11b
+                NbtProbeLog.Failure ("move", NbtMoveLogic.ErrorText (op, path, dir));
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "move " + NbtMoveLogic.OpToken (op) + ": " + path;
+                return outcome;
+            }
+
+            // КОРРЕКЦИЯ ПУТИ В НАБОРЕ ВЫБОРА (п.2 фазы S12a-2): после успеха путь узла изменился
+            // (у детей TAG_List сегмент пути = индекс), а набор хранит КАНОНИЧЕСКИЕ СТРОКИ —
+            // оставленная строка `Pos/1` начала бы описывать ДРУГОЙ узел (тот, что сдвинулся на
+            // позицию 1). Меняем запись точечно: `NbtSelection.TryReplacePath` обновляет и
+            // `Primary`, и `Version` (подсветка и групповые гейты пересчитаются).
+            //
+            // `NBTE-SELECT` при этом НЕ печатается: СОСТАВ набора не менялся — по правилу «одна
+            // строка на изменение» коррекция канонической строки одного члена не является событием
+            // выбора (событие — уже пересборка дерева: одна NBTE-TREE на NBTE-MOVE). Десктоп
+            // аналогичной проблемы не имеет: его `SelectedNodes` держат ссылки `TreeNode`, а пути
+            // перестраивает `RefreshChildNodes` (`NodeTreeController.cs:509`).
+            //
+            // Гонки нет: живой `_selection` меняется только под флагом `_busy` (долгий тап
+            // отсекается проверкой `_busy`, скриптовый вход идёт в том же рабочем потоке) — тот же
+            // инвариант, что у `DeleteSelectedCore`, читающего набор живо.
+            string movedPath = NodePathOf (node);
+
+            if (!string.IsNullOrEmpty (path) && path != movedPath)
+                _selection.TryReplacePath (path, movedPath);
+
+            outcome.Rebuild = true;
+            outcome.Note = "moved " + dir + ": " + path + " (" + oldIndex + " -> " + newIndex + ")";
 
             return outcome;
         }
@@ -5104,6 +5291,16 @@ namespace NBTExplorer.Android
                 case "paste":
                     _formHost.SetAutoReply (new AndroidFormHost.AutoReply ());
                     outcome = PasteNodeCore (node);
+                    break;
+
+                case "moveup":
+                case "movedown":
+                    // ФАЗА S12a-2: ОБЫЧНЫЕ узловые виды — `action.Path` есть объект операции,
+                    // поэтому общий диагноз `node not found:` выше корректен (в отличие от доменов
+                    // S11a/S11b, где путь — член набора или токен). Форм нет: перемещение выполняет
+                    // модель, `SetAutoReply` не нужен; направление берётся из вида
+                    // (`moveup` → -1, `movedown` → +1, `NbtEditScript.MoveOffsetOf`).
+                    outcome = MoveNodeCore (node, NbtEditScript.MoveOffsetOf (action.Kind));
                     break;
 
                 case "touch":

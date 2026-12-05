@@ -974,7 +974,7 @@ namespace S11Probe
 
         private static void ScriptParseChecks ()
         {
-            Console.WriteLine ("--- 9. nbte-act фазы S11a: whitelist (18 + 3 = 21; после S11b — 27) и разбор confirm:/setmodified:/touch: ---");
+            Console.WriteLine ("--- 9. nbte-act фазы S11a: whitelist (18 + 3 = 21; после S11b — 27; после S12a — 29) и разбор confirm:/setmodified:/touch: ---");
 
             EqI (NbtEditScript.KnownKinds.Length, 18, "KnownKinds остался равным 18 (эталон s8probe не сломан)");
             EqI (NbtEditScript.ConfirmKinds.Length, 3, "ConfirmKinds: ровно три новых вида фазы S11a");
@@ -984,7 +984,13 @@ namespace S11Probe
             // `deleteselected`) отдельным списком `BatchKinds`, поэтому полный whitelist — 27.
             // `KnownKinds` = 18 и `ConfirmKinds` = 3 при этом не тронуты — на них смотрят s8probe и
             // эта секция; пересчёт полного whitelist'а проверяет `scripts\verify\s11bprobe`.
-            EqI (NbtEditScript.AllKinds.Length, 27, "полный whitelist nbte-act: 18 + 3 (S11a) + 6 (S11b) = 27 вид");
+            //
+            // ЭТАЛОН 27 ПЕРЕПИСАН ФАЗОЙ S12a (задача S12a-1, разрешено постановкой): фаза S12a законно
+            // добавила ещё два вида (`moveup`/`movedown`) отдельным списком `MoveKinds`, поэтому полный
+            // whitelist — 29. Состав и порядок прежних 27 видов не менялся; `KnownKinds` = 18 и
+            // `ConfirmKinds` = 3 не тронуты. Единственная изменённая эталонная константа этого зонда —
+            // число ниже (проверок стало 581 + 2, потому что цикл ниже проходит по всему whitelist'у).
+            EqI (NbtEditScript.AllKinds.Length, 29, "полный whitelist nbte-act: 18 + 3 (S11a) + 6 (S11b) + 2 (S12a) = 29 вид");
 
             foreach (string kind in NbtEditScript.AllKinds)
                 Check (NbtEditScript.IsKnownKind (kind), "whitelist принимает '" + kind + "'");
@@ -1392,9 +1398,11 @@ namespace S11Probe
             Check (scriptCode.Contains ("CultureInfo.InvariantCulture"), "вещественные значения форматируются инвариантной культурой");
             EqI (CountOccurrences (scriptCode, "NbtProbeLog"), 0, "скриптовый слой ничего не печатает (печать — MainActivity)");
 
-            // ---- (6) ресурсы: новых подписей НЕ потребовалось (кнопки фреймворковые) ----
-            EqI (CountOccurrences (stringsText, "<string"), 61,
-                 "в strings.xml по-прежнему 61 запись: подтверждение использует фреймворковые OK/Cancel, новых подписей НЕ добавлено");
+            // ---- (6) ресурсы: самой фазе S11a новых подписей НЕ потребовалось (кнопки фреймворковые);
+            //      63 = 61 прежняя + 2 подписи `Move up`/`Move down`, законно добавленные фазой S12a-2 ----
+            EqI (CountOccurrences (stringsText, "<string"), 63,
+                 "в strings.xml 63 запись: S11a новых подписей не добавляла, рост до 63 — законные кнопки перемещения S12a-2")
+            ;
             Check (!stringsText.Contains ("Unsaved"), "в strings.xml нет строк заголовка/сообщения подтверждения (канон живёт в NbtConfirmLogic)");
             EqI (CountOccurrences (hostCode, "Resource.String.act_"), 0,
                  "хост форм не использует подписи панели действий для диалога подтверждения — кнопки рядовые фреймворковые");

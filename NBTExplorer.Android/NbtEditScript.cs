@@ -203,13 +203,14 @@ namespace NBTExplorer.Android
             "confirm", "setmodified", "touch",
         };
 
-        // Полный whitelist `nbte-act`: 18 (S8 + S9b-1) + 3 (S11a) + 6 (S11b) = 27 видов.
+        // Полный whitelist `nbte-act`: 18 (S8 + S9b-1) + 3 (S11a) + 6 (S11b) + 2 (S12a) = 29 видов.
         public static readonly string[] AllKinds = new string[] {
             "edit", "rename", "create", "delete", "copy", "cut", "paste", "save",
             "ruleset", "search", "searchall", "findnext", "replace", "replaceall",
             "repladd", "repldel", "replclear", "delmatch",
             "confirm", "setmodified", "touch",
             "selectadd", "selectdel", "selecttoggle", "selectprimary", "selectclear", "deleteselected",
+            "moveup", "movedown",
         };
 
         // ---- фаза S11b: шесть новых видов множественного выбора и пакетного удаления ----
@@ -222,6 +223,22 @@ namespace NBTExplorer.Android
         // где и когда разыменовывать путь (для `deleteselected` это делает `NbtBatchLogic`).
         public static readonly string[] BatchKinds = new string[] {
             "selectadd", "selectdel", "selecttoggle", "selectprimary", "selectclear", "deleteselected",
+        };
+
+        // ---- фаза S12a: два новых вида перемещения тега (`moveup`, `movedown`) ----
+        //
+        // Список объявлен ОТДЕЛЬНО по той же причине, что `ConfirmKinds` и `BatchKinds`:
+        // `KnownKinds` = 18 — ЭТАЛОН `s8probe`, менять его нельзя. Направление-operation пары
+        // (`moveup`/`movedown`) повторяет десктопную пару команд `MoveUp`/`MoveDown`
+        // (`NodeTreeController.cs:882`/`:887` → `MoveSelectionUp ()`/`MoveSelectionDown ()` →
+        // `:529-535` → `MoveNodeUp (SelectedNode)`/`MoveNodeDown (SelectedNode)`): операция ОДИНОЧНАЯ,
+        // группового перемещения десктоп не делает.
+        //
+        // Это УЗЛОВЫЕ виды: `<kind>:<nodePath>` разбирается так же, как `edit:`/`delete:`/`touch:`,
+        // путь обязателен (при пустом пути исполнитель печатает прежний диагноз
+        // `node path is required: <вид>` — он в `MainActivity`, разбор его не дублирует).
+        public static readonly string[] MoveKinds = new string[] {
+            "moveup", "movedown",
         };
 
         public static bool IsKnownKind (string kind)
@@ -273,6 +290,49 @@ namespace NBTExplorer.Android
             }
 
             return false;
+        }
+
+        // Вид относится к подсистеме перемещения фазы S12a. В отличие от выбора это ОБЫЧНЫЙ узловой
+        // вид: путь во втором поле — это узел, над которым выполняется операция, и разыменовывает его
+        // исполнитель тем же `FindByPath`. Направление задаёт САМ ВИД (`moveup` → смещение `-1`,
+        // `movedown` → `+1`, канон `NbtMoveLogic.OffsetUp`/`OffsetDown`).
+        public static bool IsMoveKind (string kind)
+        {
+            if (string.IsNullOrEmpty (kind))
+                return false;
+
+            string name = kind.Trim ().ToLowerInvariant ();
+
+            foreach (string known in MoveKinds) {
+                if (known == name)
+                    return true;
+            }
+
+            return false;
+        }
+
+        // Вид → смещение модели; `0` — вид НЕ является видов перемещения (у исполнителя это сигнал
+        // отказа, а не «сдвинуть на 0»: `NbtMoveLogic.TryMove` на нулевом смещении возвращает
+        // `InvalidArgument`).
+        //
+        // Значения `-1`/`+1` здесь ЛИТЕРАЛЫ, а не `NbtMoveLogic.OffsetUp`/`OffsetDown`: разбор
+        // `nbte-act` компилируется и в тех зондах (`s8probe`…`s11bprobe`), которые слой S12a не
+        // подключают, и лишать их этого нельзя. Эквивалентность литералов канону `NbtMoveLogic`
+        // проверяет `scripts\verify\s12probe` (он компилирует оба файла).
+        public static int MoveOffsetOf (string kind)
+        {
+            if (string.IsNullOrEmpty (kind))
+                return 0;
+
+            string name = kind.Trim ().ToLowerInvariant ();
+
+            if (name == "moveup")
+                return -1;
+
+            if (name == "movedown")
+                return 1;
+
+            return 0;
         }
 
         // Текст отказа для неизвестного вида (`NBTE-FAIL nbte-act error=<это>`). Чистый код — чтобы
@@ -452,6 +512,19 @@ namespace NBTExplorer.Android
                     case "selectclear":
                     case "deleteselected":
                         // Вторых полей нет: обе операции работают с текущим набором выбора
+                        break;
+
+                    // ---- фаза S12a: перемещение тега вверх/вниз ----
+
+                    case "moveup":
+                    case "movedown":
+                        // <kind>:<nodePath> — путь во втором поле, та же каноническая форма, что у
+                        // `edit:`/`delete:`/`touch:`/`select*:` (`DataNode.NodePath`, у детей
+                        // TAG_List последний сегмент — индекс). Тримится по тому же правилу:
+                        // в `adb shell` пробелы вокруг ':' — обычное дело. Направление задаёт сам вид,
+                        // дополнительных полей нет.
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
                         break;
 
                     default:

@@ -120,4 +120,19 @@
   <string name="hex_e">E</string>
   <string name="hex_f">F</string>
   <string name="ttl_hex">Edit bytes</string>
+
+  <!--
+    Подписи перемещения тегов фазы S12a-2 (третий ряд панели действий: `Move up` `Move down`).
+    Тексты задаются ЗДЕСЬ по тому же контракту смока, что у панелей S8/S9b (report.md §6): кнопка
+    ищется в `uiautomator dump` по атрибуту text=, поэтому подпись обязана быть ресурсной и
+    буквально сверяемой.
+    ПОДПИСИ НЕ ДОЛЖНЫ СОВПАДАТЬ с уже живущими в дампе текстами: в ряду навигации есть кнопка `Up`
+    (литерал в MainActivity.cs:513), у hex-клавиатуры S10b — `up`/`down` (hex_up/hex_down). Смоук
+    ищет ВИДЖЕТЫ по ПОЛНОМУ значению text=, поэтому `Move up`/`Move down` с ними не конфликтуют,
+    но дублировать их нельзя — проверка «значение встречается в strings.xml ровно один раз» есть в
+    s12probe. Десктопный оригинал — пункты меню `Move &Up`/`Move &Down`
+    (`NBTExplorer\Windows\MainForm.Designer.cs:313`), здесь канон подписи — `Move up`/`Move down`.
+  -->
+  <string name="act_move_up">Move up</string>
+  <string name="act_move_down">Move down</string>
 </resources>
