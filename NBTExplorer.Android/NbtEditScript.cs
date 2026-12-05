@@ -203,7 +203,7 @@ namespace NBTExplorer.Android
             "confirm", "setmodified", "touch",
         };
 
-        // Полный whitelist `nbte-act`: 18 (S8 + S9b-1) + 3 (S11a) + 6 (S11b) + 2 (S12a) = 29 видов.
+        // Полный whitelist `nbte-act`: 18 (S8 + S9b-1) + 3 (S11a) + 6 (S11b) + 2 (S12a) + 1 (S12b) = 30 видов.
         public static readonly string[] AllKinds = new string[] {
             "edit", "rename", "create", "delete", "copy", "cut", "paste", "save",
             "ruleset", "search", "searchall", "findnext", "replace", "replaceall",
@@ -211,6 +211,7 @@ namespace NBTExplorer.Android
             "confirm", "setmodified", "touch",
             "selectadd", "selectdel", "selecttoggle", "selectprimary", "selectclear", "deleteselected",
             "moveup", "movedown",
+            "clearlist",
         };
 
         // ---- фаза S11b: шесть новых видов множественного выбора и пакетного удаления ----
@@ -239,6 +240,21 @@ namespace NBTExplorer.Android
         // `node path is required: <вид>` — он в `MainActivity`, разбор его не дублирует).
         public static readonly string[] MoveKinds = new string[] {
             "moveup", "movedown",
+        };
+
+        // ---- фаза S12b: ОДИН новый вид очистки списка (`clearlist`) ----
+        //
+        // Список объявлен ОТДЕЛЬНО по той же причине, что `ConfirmKinds`, `BatchKinds` и `MoveKinds`:
+        // `KnownKinds` = 18 — ЭТАЛОН `s8probe`, менять его нельзя. Вид ОДИНОЧНЫЙ (не групповой):
+        // очистка работает с ОДНИМ узлом, как перемещение фазы S12a, а не с набором выбора S11b.
+        //
+        // Это УЗЛОВОЙ вид: `clearlist:<nodePath>` разбирается так же, как `edit:`/`delete:`/`touch:`/
+        // `moveup:`, путь обязателен (при пустом пути исполнитель печатает прежний диагноз
+        // `node path is required: <вид>` — он в `MainActivity`, разбор его не дублирует). Узел обязан
+        // быть списком `TAG_List`: критерий «что вообще очищаемо» живёт в `NbtClearLogic.IsClearable`,
+        // а не в разборе (разбор про ФОРМУ строки спеки, а не про модель).
+        public static readonly string[] ClearKinds = new string[] {
+            "clearlist",
         };
 
         public static bool IsKnownKind (string kind)
@@ -304,6 +320,25 @@ namespace NBTExplorer.Android
             string name = kind.Trim ().ToLowerInvariant ();
 
             foreach (string known in MoveKinds) {
+                if (known == name)
+                    return true;
+            }
+
+            return false;
+        }
+
+        // Вид относится к подсистеме очистки списка фазы S12b. Как и перемещение, это ОБЫЧНЫЙ узловой
+        // вид: путь во втором поле — это узел, над которым выполняется операция (узел СПИСКА), и
+        // разыменовывает его исполнитель тем же `FindByPath`. Никаких дополнительных полей нет:
+        // число снятых элементов измеряет модель, а не спека.
+        public static bool IsClearKind (string kind)
+        {
+            if (string.IsNullOrEmpty (kind))
+                return false;
+
+            string name = kind.Trim ().ToLowerInvariant ();
+
+            foreach (string known in ClearKinds) {
                 if (known == name)
                     return true;
             }
@@ -523,6 +558,18 @@ namespace NBTExplorer.Android
                         // TAG_List последний сегмент — индекс). Тримится по тому же правилу:
                         // в `adb shell` пробелы вокруг ':' — обычное дело. Направление задаёт сам вид,
                         // дополнительных полей нет.
+                        if (parts.Length >= 2)
+                            action.Path = parts[1].Trim ();
+                        break;
+
+                    // ---- фаза S12b: очистка тега-списка (TAG_List) ----
+
+                    case "clearlist":
+                        // clearlist:<nodePath> — путь во втором поле, та же каноническая форма, что у
+                        // `edit:`/`delete:`/`touch:`/`select*:`/`moveup:` (`DataNode.NodePath`).
+                        // Тримится по тому же правилу: в `adb shell` пробелы вокруг ':' — обычное дело.
+                        // Дополнительных полей нет; очищаемость узла проверяет НЕ разбор, а
+                        // `NbtClearLogic.IsClearable` (исполнитель).
                         if (parts.Length >= 2)
                             action.Path = parts[1].Trim ();
                         break;

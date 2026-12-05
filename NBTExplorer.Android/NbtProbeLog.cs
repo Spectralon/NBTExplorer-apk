@@ -47,6 +47,11 @@ namespace NBTExplorer.Android
     // «фаза S12a»:
     //   NBTE-MOVE <nodePath> dir=<up|down> old=<i> new=<i> result=<ok|fail>[ error=<токен>]
     //
+    // Новая строка фазы S12b (очистка тега-списка `TAG_List`; на десктопе такой операции нет) —
+    // добавлена БЕЗ изменения перечисленных выше форматов; её печататель и эталонный регэксп —
+    // ниже, в блоке «фаза S12b»:
+    //   NBTE-CLEAR <nodePath> old=<N> new=<N> result=<ok|fail>[ error=<токен>]
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -485,6 +490,47 @@ namespace NBTExplorer.Android
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex MoveRx = new Regex (MovePattern, RegexOptions.CultureInvariant);
 
+        // ----- фаза S12b: ОЧИСТКА тега-списка (TAG_List) -----
+        //
+        //   NBTE-CLEAR <nodePath> old=<N> new=<N> result=<ok|fail>[ error=<токен>]
+        //       РОВНО ОДНА строка на КАЖДУЮ попытку очистки (отказная тоже печатается: иначе
+        //       «кнопка не сработала» неотличима от «кнопки нет»). Операция ОДИНОЧНАЯ: набора
+        //       выбора она не касается (в отличие от удаления фазы S11b, где есть сводная
+        //       `NBTE-BATCHDEL`). Очистки списка на десктопе НЕТ ВОВСЕ — это Android-дополнение
+        //       (в `NodeTreeController.cs` вызова модели `Clear()` нет), поэтому здесь нет
+        //       десктопного эталона формата: поля описывают фактические числа модели.
+        //   поля:
+        //     `<nodePath>` — ПУТЬ УЗЛА СПИСКА (`DataNode.NodePath`, например
+        //          `/level.dat/Data/Player/Pos`). Снимается ДО мутации: у самого списка путь при
+        //          очистке НЕ меняется (модель открепляет только ДЕТЕЙ — `Nodes.Clear()` в
+        //          `TagListDataNode.cs:112` + `DataNodeCollection.cs:91-98`), но снимок ДО — единая
+        //          дисциплина всех строк изменений S11b/S12a. Санитайз обычный (пробел → `_`,
+        //          перевод строки → `¶`), пустое/null → `-`;
+        //     `old=`/`new=` — ЧИСЛО ЭЛЕМЕНТОВ списка ДО и ПОСЛЕ. `old` снимается ДО мутации
+        //          (после неё считать уже нечего), `new` замеряется ФАКТИЧЕСКИ после вызова модели
+        //          (при успехе это всегда 0). При отказе `old = new = -1` — «снять было нечего»
+        //          (не список / узла нет / аргумента нет); при `alreadyempty` обе пары равны 0,
+        //          потому что измерять было что. Поэтому поля — `-?\d+`;
+        //     `result=` — `ok` = модель очистила список (`TagListDataNode.Clear` отработал,
+        //          `TagListDataNode.cs:107-116`), `fail` = нет; при `fail` модель НЕ тронута;
+        //     `error=` — только при `fail`: короткий токен БЕЗ пробелов из `NbtClearLogic.ErrorToken`
+        //          (`notclearable` — узел не список, `alreadyempty` — список уже пуст (это НЕ ошибка
+        //          пользователя, но и не изменение), `notfound` — узла нет, `badarg` — аргумента нет).
+        //          Разделение обязательно: булева подмена «всё одно fail» скрывала причину в S11b/S12a.
+        //   Строка НЕ является строкой изменения дерева: перечитывание/пересборка списка — обязанность
+        //   вызывающего кода при `result=ok` (тот же контракт, что у `NBTE-MOVE`).
+        //     ^NBTE-CLEAR (\S+) old=(-?\d+) new=(-?\d+) result=(ok|fail)(?: error=([a-z]+))?$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в настоящем
+        // файле; в `MainActivity.cs` / `NbtClearLogic.cs` — только вызовы печатателя и тексты отказа
+        // (проверяет зонд `scripts\verify\s12bprobe`).
+
+        // Эталонный шаблон строки очистки (тот же текст, что в комментарии выше).
+        public const string ClearPattern = @"^NBTE-CLEAR (\S+) old=(-?\d+) new=(-?\d+) result=(ok|fail)(?: error=([a-z]+))?$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
+        public static readonly Regex ClearRx = new Regex (ClearPattern, RegexOptions.CultureInvariant);
+
 
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
@@ -670,6 +716,26 @@ namespace NBTExplorer.Android
                           + " dir=" + Safe (Fallback (dir, "-"))
                           + " old=" + oldIndex.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " new=" + newIndex.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + (ok ? "ok" : "fail");
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        // ----- фаза S12b: печататель строки очистки списка (формат — см. блок «фаза S12b» выше) ----
+        //
+        // Строка ОДИНОЧНОЙ операции: сводной строки у фазы нет (очистка работает с одним узлом).
+        // `nodePath` — путь узла СПИСКА, снятый ДО мутации; `oldCount`/`newCount` — число элементов
+        // ДО и ПОСЛЕ (`-1` = «снять было нечего», при успехе `newCount` = 0); `error` — короткий
+        // токен из `NbtClearLogic.ErrorToken` (только при `fail`). Значения проходят тот же санитайз,
+        // что все строки S8…S12a: пробел → `_`, перевод строки → `¶`, пусто/null → `-`.
+        public static void Clear (string nodePath, int oldCount, int newCount, bool ok, string error)
+        {
+            string line = "NBTE-CLEAR " + Safe (Fallback (nodePath, "-"))
+                          + " old=" + oldCount.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " new=" + newCount.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " result=" + (ok ? "ok" : "fail");
 
             if (!string.IsNullOrEmpty (error))

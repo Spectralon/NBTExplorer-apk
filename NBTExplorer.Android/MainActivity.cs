@@ -226,6 +226,15 @@ namespace NBTExplorer.Android
         private Button _moveUpAction;
         private Button _moveDownAction;
 
+        // ФАЗА S12b-2: кнопка очистки `TAG_List` (третий ряд панели, тот же ряд, что и перемещение).
+        // Одиночная операция: на десктопе команды очистки нет вовсе — `Nodes.Clear ()` в
+        // `NodeTreeController.cs:555/586/721` чистят WinForms-`TreeNode`, а не модель, — поэтому гейт
+        // ОДИНОЧНЫЙ (тот же `GroupMoveBlocked`, что у перемещения), а не групповой: это осознанная
+        // девиация (Android-extra), а не недосмотр. Активность — из `ActionState.CanClearList`
+        // (рабочий поток), гашение на время рабочего потока — через `SetActionsEnabled`
+        // (иначе остались бы кликабельными во время чужой операции).
+        private Button _clearAction;
+
         // Панель поиска фазы S9b-2. Кнопка `Search` — отдельным рядом (как `Storage access`): в ряд
         // навигации она не влезает, а девять кнопок панели действий S8 трогать нельзя. Сама панель
         // скрыта (`ViewStates.Gone`) до нажатия `Search`; `Close` прячет её, НЕ сбрасывая состояние
@@ -666,6 +675,11 @@ namespace NBTExplorer.Android
 
             _moveUpAction = MakeAction (actions3, Resource.String.act_move_up, delegate { DoMoveUp (); });
             _moveDownAction = MakeAction (actions3, Resource.String.act_move_down, delegate { DoMoveDown (); });
+
+            // ФАЗА S12b-2: кнопка очистки — ТЕМ ЖЕ `MakeAction` и в ТОМ ЖЕ третьем ряду (вес 1);
+            // отдельный ряд НЕ создаётся: если при смоуке окажется тесно, ряд перенесёт координатор
+            // отдельной правкой (критерий — подпись `Clear list` в `uiautomator dump`).
+            _clearAction = MakeAction (actions3, Resource.String.act_clear_list, delegate { DoClearList (); });
 
             _actionPanel.AddView (actions3);
 
@@ -1906,6 +1920,11 @@ namespace NBTExplorer.Android
             public bool CanMoveUp;
             public bool CanMoveDown;
 
+            // фаза S12b-2: очистка выбранного `TAG_List`. Считается ТОЛЬКО в рабочем потоке (обёртка
+            // `NbtClearLogic.IsClearable` читает модельный признак типа) и ТОЛЬКО для одиночного
+            // выбора: тот же одиночный гейт `GroupMoveBlocked`, что у перемещения.
+            public bool CanClearList;
+
             // фаза S9b-2: есть ли у открытого документа КОРЕНЬ ПОИСКА (`CanSearchNode` выбранного
             // узла / тег-корня / узла документа) — по этому флагу активна кнопка `Search`.
             public bool CanSearch;
@@ -2088,6 +2107,10 @@ namespace NBTExplorer.Android
             if (node != null && !GroupMoveBlocked (scope)) {
                 state.CanMoveUp = NbtMoveLogic.MoveNodeUpPred (node, out moveCaps);
                 state.CanMoveDown = NbtMoveLogic.MoveNodeDownPred (node, out moveCaps);
+
+                // фаза S12b-2: отдельный гейт НЕ вводится — тот же одиночный гейт общий для
+                // перемещения (S12a) и очистки (S12b); при группе оба флага остаются `false`
+                state.CanClearList = NbtClearLogic.IsClearable (node);
             }
 
             state.CanSave = (doc != null);
@@ -2128,6 +2151,7 @@ namespace NBTExplorer.Android
         // модель здесь НЕ нужно — в отличие от группового удаления, где план проверяет пересечение
         // флагов каждого узла. Снимок `SelectedPaths` сделан на UI-потоке (`CaptureScope`), поэтому
         // метод остаётся статическим и не трогает живое поле `_selection` из рабочего потока.
+        // ФАЗА S12b-2: тот же одиночный гейт общий для перемещения (S12a) и очистки (S12b).
         private static bool GroupMoveBlocked (ScriptScope scope)
         {
             List<string> paths = (scope != null) ? scope.SelectedPaths : null;
@@ -2153,6 +2177,9 @@ namespace NBTExplorer.Android
             // потоком (при множественном выборе они уже `false`)
             _moveUpAction.Enabled = state.CanMoveUp;
             _moveDownAction.Enabled = state.CanMoveDown;
+
+            // фаза S12b-2: кнопка очистки — из того же одиночного гейта (при группе уже `false`)
+            _clearAction.Enabled = state.CanClearList;
 
             _doneAction.Enabled = (_actionPanel != null && _actionPanel.Visibility == ViewStates.Visible);
 
@@ -2184,6 +2211,10 @@ namespace NBTExplorer.Android
             // во время чужой операции
             _moveUpAction.Enabled = enabled;
             _moveDownAction.Enabled = enabled;
+
+            // фаза S12b-2: ОБЯЗАТЕЛЬНАЯ точка — кнопка очистки гаснет вместе со всей панелью на
+            // время рабочего потока (`BeginBusy`), иначе тап попал бы в модель во время чужой операции
+            _clearAction.Enabled = enabled;
 
             _doneAction.Enabled = enabled;
         }
@@ -2419,6 +2450,23 @@ namespace NBTExplorer.Android
             }
 
             RunModelAction ("movedown", node, delegate (DataNode target) { return MoveNodeCore (target, NbtMoveLogic.OffsetDown); });
+        }
+
+        // ФАЗА S12b-2: `Clear list` — ОДИНОЧНАЯ команда, объект операции — первичный выбранный узел
+        // `_selected`. Группового API очистки нет (осознанная девиация: на десктопе команды очистки
+        // нет вовсе, см. комментарий к полю `_clearAction`); при множественном выборе кнопка погашена
+        // тем же одиночным гейтом `GroupMoveBlocked`, поэтому ход сюда с группы невозможен и отдельной
+        // проверки в обработчике нет — тот же порядок, что у `DoMoveUp`/`DoMoveDown`.
+        private void DoClearList ()
+        {
+            DataNode node = _selected;
+            if (node == null) {
+                _statusNote = "no node selected";
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            RunModelAction ("clearlist", node, delegate (DataNode target) { return ClearListCore (target); });
         }
 
         // ФАЗА S11b: `Delete` удаляет ВЕСЬ набор выбора (одиночный выбор — частный случай того же
@@ -2770,6 +2818,69 @@ namespace NBTExplorer.Android
 
             outcome.Rebuild = true;
             outcome.Note = "moved " + dir + ": " + path + " (" + oldIndex + " -> " + newIndex + ")";
+
+            return outcome;
+        }
+
+        // Формат строки очистки (печататель — `NbtProbeLog.Clear`): <путь> old=<N> new=<N>
+        // result=ok|fail [error=<token>]
+        //
+        // ЕДИНОЕ ядро очистки `TAG_List` для кнопки `Clear list` и для `nbte-act clearlist:`.
+        // Единственный исполнитель мутации — модель (`TagListDataNode.cs:107-116`:
+        // `if (TagCount == 0) return; Nodes.Clear (); Tag.Clear (); IsDataModified = true;`);
+        // слой `NbtClearLogic.TryClear` лишь проверяет и сообщает исход. Окна подтверждения НЕТ
+        // (у операции нет десктопного аналога подтверждения; `AndroidFormHost` не трогается) —
+        // осознанное отличие от S11b (удаление). Исключения из модели не ожидаются (гейты сняты
+        // в слое), но каркас `RunModelAction` их всё равно ловит — одна служебная NBTE-FAIL.
+        private ActionOutcome ClearListCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            // ПУТЬ СНИМАЕТСЯ ДО ЛЮБОЙ МУТАЦИИ (урок S11b/S12a): путь очищенного узла не меняется,
+            // но диагноз обязан называть узел так, как он назывался в момент ЗАПРОСА операции.
+            string path = NodePathOf (node);
+
+            NbtClearLogic.ClearOp op;
+            int removed;
+            int newCount;
+            bool ok = NbtClearLogic.TryClear (node, out op, out removed, out newCount);
+
+            // РОВНО ОДНА строка очистки на операцию (формат живёт только в `NbtProbeLog.cs`;
+            // литерал формата в этом файле появляться не должен — это закреплено эталоном зонда).
+            // `old=` — это `removed` слоя (пре-снимок; -1 когда снимать нечего — канон NotClearable закреплён эталоном s12bprobe), а НЕ `TagCountOf` (у компаунда TagCountOf вернул бы число тегов — измерено смоуком: 36).
+            NbtProbeLog.Clear (path, removed, newCount, ok, ok ? null : NbtClearLogic.ErrorToken (op));
+
+            if (!ok) {
+                // вторая строка — только человекочитаемый диагноз отказа (домен `clear`). Модель при
+                // отказе НЕ тронута — пересборка и лишняя `NBTE-TREE` не нужны (`Rebuild = false`).
+                // Отдельного отказа «узел не выбран» нет: узел разыменован до входа (кнопка —
+                // `_selected`; в скриптовом входе его отсутствие отсекается общим кодом диспетчера
+                // диагнозом `node not found:`).
+                NbtProbeLog.Failure ("clear", NbtClearLogic.ErrorText (op, path));
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "clear " + NbtClearLogic.OpToken (op) + ": " + path;
+                return outcome;
+            }
+
+            outcome.Rebuild = true;
+
+            // ОЧИСТКА ВЫБОРА: из набора удаляются ТОЛЬКО записи, ЯВЛЯЮЩИЕСЯ ПОТОМКАМИ очищенного
+            // пути — их канонические строки после `Clear ()` перестают разыменовываться (дети
+            // откреплены, `NodePath` становится `/*`). `NBTE-SELECT` НЕ печатается: это не событие
+            // выбора, а поддержка каноничности набора — мусор в наборе дал бы отказ всей группе в
+            // пакетном удалении S11b. Сам очищенный узел в наборе остаётся (путь не меняется,
+            // узел жив). `TryReplacePath` не нужен: путь самого узла не меняется (в отличие от
+            // move, где сегмент списка = индекс).
+            List<string> paths = _selection.Paths ();
+
+            foreach (string p in paths) {
+                if (p != path && p.StartsWith (path + "/", StringComparison.Ordinal)) {
+                    _selection.Remove (p);
+                }
+            }
+
+            outcome.Note = "cleared " + path + " (" + removed + " -> " + newCount + ")";
 
             return outcome;
         }
@@ -5301,6 +5412,13 @@ namespace NBTExplorer.Android
                     // модель, `SetAutoReply` не нужен; направление берётся из вида
                     // (`moveup` → -1, `movedown` → +1, `NbtEditScript.MoveOffsetOf`).
                     outcome = MoveNodeCore (node, NbtEditScript.MoveOffsetOf (action.Kind));
+                    break;
+
+                case "clearlist":
+                    // ФАЗА S12b-2: обычный узловой вид — путь и `node not found:` разбирает общий код
+                    // над switch (как у moveup/movedown). Диалогов нет (окна подтверждения у очистки
+                    // нет — AndroidFormHost не трогается), поэтому `SetAutoReply` не нужен.
+                    outcome = ClearListCore (node);
                     break;
 
                 case "touch":

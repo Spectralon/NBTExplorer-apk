@@ -20,3 +20,6 @@ examples/
 *.binlog
 TestResults/
 
+
+# артефакты сборки NuGet (создаются dotnet, в git не входят)
+NBTExplorer.Android/NuGet/

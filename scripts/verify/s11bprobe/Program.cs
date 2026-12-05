@@ -1279,14 +1279,15 @@ namespace S11BProbe
 
         private static void ScriptParseChecks ()
         {
-            Console.WriteLine ("--- 5. nbte-act: BatchKinds (6), AllKinds = 29, KnownKinds = 18, ConfirmKinds = 3, разбор select*/deleteselected ---");
+            Console.WriteLine ("--- 5. nbte-act: BatchKinds (6), AllKinds = 30 (после S12b), KnownKinds = 18, ConfirmKinds = 3, разбор select*/deleteselected ---");
 
             EqI (NbtEditScript.KnownKinds.Length, 18, "базовый whitelist KnownKinds остался равным 18 (эталон s8probe не сломан)");
             EqI (NbtEditScript.ConfirmKinds.Length, 3, "ConfirmKinds фазы S11a не тронут (3 вида)");
             EqI (NbtEditScript.BatchKinds.Length, 6, "BatchKinds фазы S11b: ровно 6 новых видов");
             // ЭТАЛОН 27 ПЕРЕПИСАН ФАЗОЙ S12a: добавлен список `MoveKinds` (2 вида), прежние 27 видов
             // не тронуты. Тот же пересчёт, что разрешён для s11probe (см. его секцию 9).
-            EqI (NbtEditScript.AllKinds.Length, 29, "полный whitelist: 18 + 3 + 6 + 2 (S12a) = 29");
+            // ПЕРЕПИСАН ФАЗОЙ S12b: добавлен список `ClearKinds` (1 вид, `clearlist`) — итого 30.
+            EqI (NbtEditScript.AllKinds.Length, 30, "полный whitelist: 18 + 3 + 6 + 2 (S12a) + 1 (S12b) = 30");
 
             string[] wantBatch = new string[] {
                 "selectadd", "selectdel", "selecttoggle", "selectprimary", "selectclear", "deleteselected",
@@ -1324,9 +1325,10 @@ namespace S11BProbe
             foreach (string k in NbtEditScript.ConfirmKinds) { union.Add (k); total++; }
             foreach (string k in NbtEditScript.BatchKinds) { union.Add (k); total++; }
             foreach (string k in NbtEditScript.MoveKinds) { union.Add (k); total++; }
+            foreach (string k in NbtEditScript.ClearKinds) { union.Add (k); total++; }
 
-            EqI (total, 29, "суммарно четыре списка дают 29 записей (18 + 3 + 6 + 2)");
-            EqI (union.Count, 29, "дублей в списках нет (AllKinds = объединение без пересечений)");
+            EqI (total, 30, "суммарно пять списков дают 30 записей (18 + 3 + 6 + 2 + 1)");
+            EqI (union.Count, 30, "дублей в списках нет (AllKinds = объединение без пересечений)");
             EqB (union.Count == NbtEditScript.AllKinds.Length, true, "AllKinds ровно такой же по составу, как объединение списков");
 
             foreach (string k in union)
@@ -3193,10 +3195,10 @@ namespace S11BProbe
                    "обход плоского списка (эталон s7probe) не тронут")
             ;
 
-            // ---- (10) ресурсы: самой фазе S11b новых подписей НЕ потребовалось; 63 = 61 прежняя +
-            //      2 подписи `Move up`/`Move down`, законно добавленные фазой S12a-2 ----
-            EqI (CountOccurrences (stringsText, "<string"), 63,
-                 "в strings.xml 63 запись: S11b новых подписей не добавляла (кнопки `Yes`/`No` рядовые фреймворковые), рост до 63 — законные кнопки перемещения S12a-2")
+            // ---- (10) ресурсы: самой фазе S11b новых подписей НЕ потребовалось; 64 = 61 прежняя +
+            //      2 кнопки перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 ----
+            EqI (CountOccurrences (stringsText, "<string"), 64,
+                 "в strings.xml 64 запись: S11b новых подписей не добавляла (кнопки `Yes`/`No` рядовые фреймворковые), рост — законные кнопки S12a-2 и S12b-2")
             ;
             Check (!stringsText.Contains ("Confirm Delete") && !stringsText.Contains ("selected tag"),
                    "в strings.xml нет строк заголовка/вопроса подтверждения удаления (канон живёт в NbtBatchLogic, кнопки рядовые)")

@@ -135,4 +135,5 @@
   -->
   <string name="act_move_up">Move up</string>
   <string name="act_move_down">Move down</string>
+  <string name="act_clear_list">Clear list</string>
 </resources>

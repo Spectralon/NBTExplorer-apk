@@ -1,0 +1,106 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S12b-1 (вне solution; в сборку продукта не входит): ОЧИСТКА тега-списка
+    TAG_List — ЧИСТЫЙ слой `NBTExplorer.Android\NbtClearLogic.cs`, формат `NBTE-CLEAR` и разбор
+    скриптового входа `nbte-act clearlist:<путь>`.
+
+    ПРОВОДКИ В UI ЭТА ПОДФАЗА НЕ ДЕЛАЕТ (это S12b-2): зонд проверяет чистый слой, формат, разбор и
+    ДИСЦИПЛИНУ исходников, включая неизменность `MainActivity.cs` и `Resources\values\strings.xml`
+    (их эталонные размеры зафиксированы именно как «до проводки» — секция 8).
+
+    ЭТАЛОН ПОВЕДЕНИЯ — ИСКЛЮЧИТЕЛЬНО модель (`NBTModel/**`, которая не правится ни строкой): на
+    десктопе операции очистки списка нет вовсе (в `NodeTreeController.cs` вызова `DataNode.Clear()`
+    нет), поэтому никакие десктопные строки-эталоны здесь не переносятся. Модель подтверждается
+    эталонными sha256 `NBTModel.dll` (секция 9) и текстовой сверкой `TagListDataNode.cs`/
+    `TagDataNode.cs` (секция 8).
+
+    Ключевые измеренные факты модели (детали — комментарии секций 1–3 и `NbtClearLogic.cs`):
+      • `Clear ()` объявлен `virtual` пустым в `NBTModel\Data\Nodes\TagDataNode.cs:48-49` и
+        ЕДИНСТВЕННЫМ переопределён в `NBTModel\Data\Nodes\TagListDataNode.cs:107-116`;
+      • `IsOrderedContainer == true` во всей модели тоже только у `TagListDataNode` (:87-90);
+      • флаг `IsDataModified` ставится на САМОМ узле списка (не на родителе, как у
+        `ChangeRelativePosition` фазы S12a), при пустом списке модель выходит раньше и флаг НЕ
+        выставляет;
+      • сам список НЕ открепляется (путь узла не меняется), открепляются только его дети
+        (`NBTModel\Data\DataNodeCollection.cs:91-98` обнуляет `Parent` у детей).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
+    алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs    — ЧИСТЫЙ слой фазы S12b-1: `ClearOp`
+                                                         (Applied/AlreadyEmpty/NotClearable/
+                                                         NodeNotFound/InvalidArgument), `IsClearable`,
+                                                         `TryGetTagCount`/`TagCountOf`, исполнители
+                                                         `TryClear`/`TryClearByPath`, тексты и токены
+                                                         отказа;
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs      — печататель `Clear` и эталонные регэкспы
+                                                         `ClearPattern`/`ClearRx` (прежние форматы не
+                                                         тронуты — сверка в секции 6);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs    — разбор `nbte-act`: `ClearKinds` (1 вид),
+                                                         `IsClearKind`, полный `AllKinds` = 30;
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs     — слой фазы S12a (сверка, что он не затронут +
+                                                         контрастный опыт «что пачгается при ходе»);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs    — слой фазы S11b (сверка, что он не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs  — слой фазы S11a (сверка, что он не затронут);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs     — слой фазы S8 (сверка, что он не затронут).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники собирает
+    net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся), поэтому
+    формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) матрица `IsClearable`/`TagCountOf`/`TryGetTagCount` на НАСТОЯЩИХ узлах
+    копий `level.dat` и `r.0.0.mca` (списки `Pos`/`Rotation`/`Motion`/`Attributes`/`Inventory`/
+    `EnderItems` и `Sections`/`Entities`/`TileEntities` внутри чанка region — истина; `Difficulty`,
+    ребёнок compound, сам compound `Data`/`Level`, корень файла, корень region и чанок — ложь) плюс
+    ПОЛНЫЕ обходы дерева с измеренными итогами (`level.dat`: 115 узлов, 6 очищаемых; поддерево чанка
+    `0.3`: 44 узла, 3 очищаемых); 2) `TryClear`/`TryClearByPath`: успех (число удалённых == `TagCount`
+    ДО, после — `TagCount == 0` и `Nodes.Count == 0`), повторная очистка → `AlreadyEmpty` и модель не
+    изменена, пустой список → `AlreadyEmpty` БЕЗ флага, compound/лист/корень/чанок → `NotClearable`,
+    `null` → `InvalidArgument`, неразыменованный и НЕканонический путь → `NodeNotFound`, пустой путь →
+    `InvalidArgument` + `node path is required`, все токены и тексты отказа; 3) факты модели:
+    `IsModified == true` на САМОМ узле (в отличие от перемещения S12a), путь узла после очистки НЕ
+    меняется (в отличие от `DeleteNode`), дети списка открепляются, запись копии `level.dat`
+    (1 140 → 1 128 B) и перечитывание пустого `TAG_List`, region-случай (размер файла 151 552 B не
+    меняется, чанки-соседи не затронуты), отсутствие каких-либо изменений при отказе; 4) whitelist и
+    разбор `nbte-act` (`ClearKinds` = 1, `AllKinds` = 30 с точным составом всех 30 позиций,
+    `KnownKinds` = 18 не изменился, `IsClearKind`, разбор `clearlist:<путь>`, пустой путь, опечатки);
+    5) формат `NBTE-CLEAR` ЭТАЛОННЫМ печатателем (точные строки успеха и всех четырёх отказов, группы
+    `ClearRx`) + санитайз значений; 6) строгость `ClearRx` (лишние и пропущенные поля, чужой
+    `result=`, текст вместо токена в `error=`, похожие префиксы) и НЕПРИКОСНОВЕННОСТЬ прежних
+    форматов (`NBTE-MOVE`, `NBTE-DELETE`, `NBTE-SELECT … action=`, `NBTE-CONFIRM`, `NBTE-DELCONFIRM`,
+    `NBTE-BATCHDEL`, `NBTE-HEX`, `NBTE-RULES`, `NBTE-SEARCH`); 7) дисциплина исходников: литерал
+    `NBTE-CLEAR` только в `NbtProbeLog.cs` (динамический обход всех 16 `.cs` каталога проекта),
+    чистота `NbtClearLogic.cs` (нет `Android.`/`Java.`/`System.Drawing`), эталонные размеры и строки
+    `NbtProbeLog.cs`, `NbtEditScript.cs` и `NbtClearLogic.cs` ПОСЛЕ правок этой подфазы, неизменность
+    `MainActivity.cs` и `strings.xml` (проводка — S12b-2), csproj'ы без пакетов; 8) эталонные sha256
+    `NBTModel.dll` (модель не менялась); 9) побайтовая неизменность исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s12bwork\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с дефисами по
+    бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` / `RESULT: FAIL (n)`; код возврата =
+    число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s12bprobe</AssemblyName>
+    <RootNamespace>S12BProbe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

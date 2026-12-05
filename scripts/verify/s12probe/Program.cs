@@ -57,10 +57,11 @@ namespace S12Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S12a-2 (кнопки + ядро + диспетчер):
-        //      побайтовая сверка не даёт незаметным дополнительным правкам пройти мимо зонда ----
-        private const int MainActivityLines = 5504;
-        private const long MainActivityBytes = 330312L;
+        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S12b-2 (перемещение S12a + очистка
+        //      S12b: кнопки + ядра + диспетчер): побайтовая сверка не даёт незаметным дополнительным
+        //      правкам пройти мимо зонда ----
+        private const int MainActivityLines = 5622;
+        private const long MainActivityBytes = 340080L;
 
         // ============================================================
         //  мини-раннер
@@ -1234,13 +1235,15 @@ namespace S12Probe
 
         private static void ScriptParseChecks ()
         {
-            Console.WriteLine ("--- 4. nbte-act: MoveKinds (2), AllKinds = 29, KnownKinds = 18 без изменений, разбор moveup:/movedown: ---");
+            Console.WriteLine ("--- 4. nbte-act: MoveKinds (2), AllKinds = 30 (после S12b), KnownKinds = 18 без изменений, разбор moveup:/movedown: ---");
 
             EqI (NbtEditScript.KnownKinds.Length, 18, "базовый whitelist KnownKinds остался равным 18 (эталон s8probe не сломан)");
             EqI (NbtEditScript.ConfirmKinds.Length, 3, "ConfirmKinds фазы S11a не тронут (3)");
             EqI (NbtEditScript.BatchKinds.Length, 6, "BatchKinds фазы S11b не тронут (6)");
             EqI (NbtEditScript.MoveKinds.Length, 2, "MoveKinds фазы S12a: ровно 2 новых вида");
-            EqI (NbtEditScript.AllKinds.Length, 29, "полный whitelist: 18 + 3 + 6 + 2 = 29");
+            // ЭТАЛОН 29 ПЕРЕПИСАН ФАЗОЙ S12b (задача S12b-1, разрешено постановкой): добавлен список
+            // `ClearKinds` (1 вид, `clearlist`), прежние 29 видов не тронуты.
+            EqI (NbtEditScript.AllKinds.Length, 30, "полный whitelist: 18 + 3 + 6 + 2 (S12a) + 1 (S12b) = 30");
 
             EqS (NbtEditScript.MoveKinds[0], "moveup", "MoveKinds[0] = `moveup` (первым — вверх, как в паре десктопных команд)")
             ;
@@ -1277,7 +1280,7 @@ namespace S12Probe
             ;
             Check (NbtEditScript.IsMoveKind (" MoveDown "), "пробелы вокруг вида нормализуются тримом");
 
-            // AllKinds = объединение четырёх списков без дублей
+            // AllKinds = объединение списков фаз S8…S12b без дублей
             HashSet<string> union = new HashSet<string> (StringComparer.Ordinal);
             int total = 0;
 
@@ -1285,9 +1288,10 @@ namespace S12Probe
             foreach (string k in NbtEditScript.ConfirmKinds) { union.Add (k); total++; }
             foreach (string k in NbtEditScript.BatchKinds) { union.Add (k); total++; }
             foreach (string k in NbtEditScript.MoveKinds) { union.Add (k); total++; }
+            foreach (string k in NbtEditScript.ClearKinds) { union.Add (k); total++; }
 
-            EqI (total, 29, "суммарно четыре списка дают 29 записей");
-            EqI (union.Count, 29, "дублей в списках нет (AllKinds = объединение без пересечений)");
+            EqI (total, 30, "суммарно пять списков дают 30 записей (18 + 3 + 6 + 2 + 1, S12b)");
+            EqI (union.Count, 30, "дублей в списках нет (AllKinds = объединение без пересечений)");
             EqB (union.Count == NbtEditScript.AllKinds.Length, true, "AllKinds ровно такой же по составу, как объединение списков");
 
             // прежние 27 видов не перемещались и не пропали: порядок = преждний список + два новых
@@ -1797,10 +1801,10 @@ namespace S12Probe
             // ---- MainActivity: ПРОВОДКА S12a-2 ОБЯЗАНА БЫТЬ (кнопки, ядро, диспетчер) ----
             Check (mainText != null, "MainActivity.cs прочитан (сверка проводки S12a-2)");
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + MainActivityLines + " (эталонный размер после проводки S12a-2)")
+                 "MainActivity.cs: строк " + MainActivityLines + " (эталонный размер после проводки S12b-2)")
             ;
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + MainActivityBytes + " B (эталон после проводки S12a-2)");
+                 "MainActivity.cs побайтовый размер " + MainActivityBytes + " B (эталон после проводки S12b-2)");
             Check (mainCode.Contains ("case \"moveup\":") && mainCode.Contains ("case \"movedown\":"),
                    "в диспетчере есть оба узловых вида перемещения (разыменование общим `FindByPath`, диагноз `node not found:` корректен)");
             EqI (CountOccurrences (mainCode, "MoveNodeCore ("), 4,
@@ -1976,8 +1980,8 @@ namespace S12Probe
             Check (stringsText != null, "strings.xml прочитан");
 
             // ---- эталон записи и новые ключи ----
-            EqI (CountOccurrences (stringsText, "<string"), 63,
-                 "в strings.xml ровно 63 запись: 61 прежняя + 2 подписи перемещения S12a-2")
+            EqI (CountOccurrences (stringsText, "<string"), 64,
+                 "в strings.xml ровно 64 запись: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2")
             ;
             EqI (CountOccurrences (stringsText, "name=\"act_move_up\""), 1, "ключ `act_move_up` объявлен РОВНО один раз");
             EqI (CountOccurrences (stringsText, "name=\"act_move_down\""), 1, "ключ `act_move_down` объявлен РОВНО один раз");
