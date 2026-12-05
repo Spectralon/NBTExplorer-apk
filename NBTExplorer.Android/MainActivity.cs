@@ -235,6 +235,16 @@ namespace NBTExplorer.Android
         // (иначе остались бы кликабельными во время чужой операции).
         private Button _clearAction;
 
+        // ФАЗА S13: кнопка `Menu` — ТРИГГЕР Android-адаптации контекстного меню узлов дерева
+        // (четвёртая кнопка ТРЕТЬЕГО ряда панели действий). Десктопный эталон —
+        // `NodeTreeController.BuildNodeContextMenu` (`NBTExplorer\Controllers\NodeTreeController.cs:804-851`),
+        // состав меню — ЧИСТЫЙ слой `NbtTreeMenuLogic`. Долгий тап остаётся выбором (S8/S11b не
+        // тронут); триггер меню — именно эта кнопка, объект — первичный выбранный узел `_selected`.
+        // Активность — из `ActionState.CanMenu` (рабочий поток: `BuildMenu` читает
+        // `HasUnexpandedChildren`, который у file/region/directory-узлов читает файловую систему),
+        // гашение на время рабочего потока — через `SetActionsEnabled`.
+        private Button _menuAction;
+
         // Панель поиска фазы S9b-2. Кнопка `Search` — отдельным рядом (как `Storage access`): в ряд
         // навигации она не влезает, а девять кнопок панели действий S8 трогать нельзя. Сама панель
         // скрыта (`ViewStates.Gone`) до нажатия `Search`; `Close` прячет её, НЕ сбрасывая состояние
@@ -680,6 +690,13 @@ namespace NBTExplorer.Android
             // отдельный ряд НЕ создаётся: если при смоуке окажется тесно, ряд перенесёт координатор
             // отдельной правкой (критерий — подпись `Clear list` в `uiautomator dump`).
             _clearAction = MakeAction (actions3, Resource.String.act_clear_list, delegate { DoClearList (); });
+
+            // ФАЗА S13: кнопка `Menu` — триггер Android-адаптации контекстного меню узлов дерева:
+            // ТЕМ ЖЕ `MakeAction` и в ТОМ ЖЕ третьем ряду (четвёртая, вес 1). Решения координатора
+            // (спека S13 п.«Решения» 1-3): долгий тап остаётся выбором, `Open in Explorer` не
+            // переносится, оформление — фреймворковый `AlertDialog` со `SetItems`; см. комментарий к
+            // полю `_menuAction` выше и `DoMenu`/`MenuCore`/`ShowNodeMenuDialog` ниже.
+            _menuAction = MakeAction (actions3, Resource.String.act_menu, delegate { DoMenu (); });
 
             _actionPanel.AddView (actions3);
 
@@ -1899,6 +1916,13 @@ namespace NBTExplorer.Android
             // фаза S9b: узел, который надо выделить в дереве по итогам операции (курсор поиска).
             // Рабочий поток ТОЛЬКО сообщает ссылку; `SetSelected`/прокрутка списка — на UI.
             public DataNode SelectNode;
+
+            // фаза S13: пункты контекстного меню, которые надо показать после рабочего потока
+            // (`MenuCore` только сообщает список; диалог показывает UI-продолжение
+            // `RunModelAction` через `ShowNodeMenuDialog`). Пункты — канон ЧИСТОГО слоя
+            // `NbtTreeMenuLogic.MenuItem`; строку `NBTE-MENU` рабочий поток печатает сам, ДО
+            // диалога (решение координатора S13 п.4).
+            public List<NbtTreeMenuLogic.MenuItem> ShowMenu;
         }
 
         // Снимок возможностей узла (модельные свойства читаются в рабочем потоке).
@@ -1924,6 +1948,13 @@ namespace NBTExplorer.Android
             // `NbtClearLogic.IsClearable` читает модельный признак типа) и ТОЛЬКО для одиночного
             // выбора: тот же одиночный гейт `GroupMoveBlocked`, что у перемещения.
             public bool CanClearList;
+
+            // фаза S13: контекстное меню доступно, когда у выбранного узла меню НЕПУСТОЕ
+            // (`NbtTreeMenuLogic.BuildMenu`). Считается ТОЛЬКО в рабочем потоке: `BuildMenu` читает
+            // `HasUnexpandedChildren`, который у file/region/directory-узлов читает файловую
+            // систему. Одиночный гейт НЕ вводится: десктопное меню работает и при групповом выборе
+            // (`BuildNodeContextMenu` на набор не смотрит), объект меню — первичный узел.
+            public bool CanMenu;
 
             // фаза S9b-2: есть ли у открытого документа КОРЕНЬ ПОИСКА (`CanSearchNode` выбранного
             // узла / тег-корня / узла документа) — по этому флагу активна кнопка `Search`.
@@ -2024,6 +2055,14 @@ namespace NBTExplorer.Android
                     }
 
                     ApplyActionState (state);
+
+                    // фаза S13: диалог контекстного меню показывается в UI-продолжении (рабочий
+                    // поток только сообщил список пунктов через `ActionOutcome.ShowMenu`): сам
+                    // диалог модели и лог не трогает — строка `NBTE-MENU` уже напечатана в
+                    // `MenuCore` ДО диалога (решение координатора S13 п.4).
+                    if (captured.ShowMenu != null)
+                        ShowNodeMenuDialog (target, captured.ShowMenu);
+
                     _statusNote = captured.Note;
                     SetSummary (BuildSummaryText ());
                 });
@@ -2113,6 +2152,14 @@ namespace NBTExplorer.Android
                 state.CanClearList = NbtClearLogic.IsClearable (node);
             }
 
+            // ФАЗА S13: гейт кнопки `Menu` — ВНЕ группового гейта: десктопное контекстное меню
+            // работает и при групповом выборе (`BuildNodeContextMenu` на набор выбора не смотрит),
+            // объект меню — первичный выбранный узел. `BuildMenu` читает `HasUnexpandedChildren`
+            // (у file/region/directory-узлов — файловая система), поэтому считается ТОЛЬКО здесь,
+            // в рабочем потоке. Out-отказ не нужен: кнопка активна ровно тогда, когда меню
+            // непустое, а тексты отказа печатает ядро `MenuCore`.
+            state.CanMenu = (node != null) && NbtTreeMenuLogic.BuildMenu (node, out _).Count > 0;
+
             state.CanSave = (doc != null);
 
             // фаза S9b-2: searchable-флаг считается здесь, а не в обработчике клика:
@@ -2181,6 +2228,10 @@ namespace NBTExplorer.Android
             // фаза S12b-2: кнопка очистки — из того же одиночного гейта (при группе уже `false`)
             _clearAction.Enabled = state.CanClearList;
 
+            // фаза S13: кнопка `Menu` — из флага, посчитанного рабочим потоком (у узла есть
+            // непустое меню); при групповом выборе остаётся активной — объект меню первичный узел
+            _menuAction.Enabled = state.CanMenu;
+
             _doneAction.Enabled = (_actionPanel != null && _actionPanel.Visibility == ViewStates.Visible);
 
             // фаза S9b-2: панель поиска обновляется ТОГДА ЖЕ, когда обновляется панель действий —
@@ -2215,6 +2266,10 @@ namespace NBTExplorer.Android
             // фаза S12b-2: ОБЯЗАТЕЛЬНАЯ точка — кнопка очистки гаснет вместе со всей панелью на
             // время рабочего потока (`BeginBusy`), иначе тап попал бы в модель во время чужой операции
             _clearAction.Enabled = enabled;
+
+            // фаза S13: ОБЯЗАТЕЛЬНАЯ точка — кнопка `Menu` гаснет вместе со всей панелью на время
+            // рабочего потока (`BeginBusy`), иначе тап попал бы в модель во время чужой операции
+            _menuAction.Enabled = enabled;
 
             _doneAction.Enabled = enabled;
         }
@@ -2467,6 +2522,25 @@ namespace NBTExplorer.Android
             }
 
             RunModelAction ("clearlist", node, delegate (DataNode target) { return ClearListCore (target); });
+        }
+
+        // ФАЗА S13: `Menu` — триггер Android-адаптации контекстного меню узлов дерева (кнопка
+        // ТРЕТЬЕГО ряда панели действий). Объект операции — первичный выбранный узел `_selected`
+        // (десктопный эталон — `BuildNodeContextMenu`, `NodeTreeController.cs:804-851`); при
+        // групповом выборе кнопка остаётся активной (десктопное меню от набора не зависит), а меню
+        // действует на первичный узел. Долгий тап остаётся выбором (S8/S11b) и НЕ переопределяется;
+        // `Open in Explorer` не переносится (осознанная девиация: в режиме дерева `DirectoryDataNode`
+        // не встречается — см. комментарий к полю `_menuAction`).
+        private void DoMenu ()
+        {
+            DataNode node = _selected;
+            if (node == null) {
+                _statusNote = "no node selected";
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            RunModelAction ("menu", node, delegate (DataNode target) { return MenuCore (target); });
         }
 
         // ФАЗА S11b: `Delete` удаляет ВЕСЬ набор выбора (одиночный выбор — частный случай того же
@@ -2883,6 +2957,236 @@ namespace NBTExplorer.Android
             outcome.Note = "cleared " + path + " (" + removed + " -> " + newCount + ")";
 
             return outcome;
+        }
+
+        // ============================================================
+        //  ФАЗА S13: контекстное меню узлов дерева (Android-адаптация десктопного
+        //  `BuildNodeContextMenu`, `NodeTreeController.cs:804-851`)
+        // ============================================================
+        //
+        // Решения координатора (спека S13 п.«Решения» 1-5): триггер — кнопка `Menu` третьего ряда
+        // (`DoMenu`), объект — первичный выбранный узел; состав меню — ЧИСТЫЙ слой
+        // `NbtTreeMenuLogic.BuildMenu` (десктопный канон, без `Open in Explorer`); оформление —
+        // фреймворковый `AlertDialog` со `SetItems`, заголовок ЛИТЕРАЛОМ (урок §6: окна со
+        // `SetItems` получают литеральный `SetTitle`); лог — ровно одна `NBTE-MENU` на показ, ДО
+        // диалога и в рабочем потоке; при отказе — ровно одна `NBTE-FAIL menu error=<текст>` и
+        // НИ ОДНОЙ MENU-строки. Скриптового вида `nbte-act menu:` НЕТ (меню — только интерактив;
+        // см. комментарий у case-блока диспетчера ниже).
+
+        // NBTE-MENU <nodePath> items=<tok,tok,…|->
+        //
+        // ЕДИНОЕ ядро показа контекстного меню для кнопки `Menu` (фаза S13). Состав считает
+        // ЧИСТЫЙ слой `NbtTreeMenuLogic.BuildMenu` (он читает `HasUnexpandedChildren`/`Nodes`/
+        // `IsExpanded`/`CanReoderNode` — это допустимо ТОЛЬКО в рабочем потоке: у file/region/
+        // directory-узлов чтение может потребовать файловой систему). Строка печатается РОВНО
+        // ОДИН раз на показ, ДО диалога; сам диалог здесь НЕ показывается — он принадлежит UI-
+        // потоку и открывается UI-продолжением `RunModelAction` через `ActionOutcome.ShowMenu`.
+        // Отказ (пустой состав) — ровно одна `NBTE-FAIL` домена `menu` и НИ ОДНОЙ MENU-строки:
+        // формат `MenuRx` требует непустой список пунктов, пустое меню десктоп не показывает вовсе
+        // (`NodeTreeController.cs:850` возвращает `null`).
+        private ActionOutcome MenuCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string path = NodePathOf (node);
+            string refusal;
+            List<NbtTreeMenuLogic.MenuItem> items = NbtTreeMenuLogic.BuildMenu (node, out refusal);
+
+            if (items.Count == 0) {
+                // Отказ: человекочитаемый диагноз в домене `menu` (тексты отказов — канон слоя
+                // `NbtTreeMenuLogic`: `no menu items` / `node required`)
+                NbtProbeLog.Failure ("menu", refusal);
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "menu refused: " + refusal;
+                return outcome;
+            }
+
+            // РОВНО ОДНА строка на показ меню (формат живёт только в `NbtProbeLog.cs`). Меню само
+            // по себе модель НЕ меняет, поэтому `Rebuild = false` и лишней `NBTE-TREE` нет:
+            // пересборку дают ТОЛЬКО действия пунктов меню (каждое — ровно одна `NBTE-TREE`).
+            string itemsText = NbtTreeMenuLogic.MenuItemsText (items);
+            NbtProbeLog.Menu (path, itemsText);
+
+            outcome.Rebuild = false;
+            outcome.Note = "menu: " + path + " [" + itemsText + "]";
+            outcome.ShowMenu = items;
+
+            return outcome;
+        }
+
+        // Диалог контекстного меню (фаза S13): фреймворковый `AlertDialog` со `SetItems`.
+        // Заголовок — ЛИТЕРАЛ `Node menu: <nodePath>` (урок §6: окна со `SetItems` получают
+        // литеральный `SetTitle`; с `SetMessage` список подавляется — см. комментарий у
+        // `ShowRuleTagForm` и `strings.xml`). Пункты — человеческие тексты десктопа БЕЗ мнемоник
+        // и с КАПИТАЛИЗАЦИЕЙ десктопа (`NbtTreeMenuLogic.ItemText`: `Collapse`, `Expand`,
+        // `Expand Children`, `Expand Tree`, `Move Up`, `Move Down`); в `strings.xml` их НЕТ —
+        // это тексты диалога, а не подписи кнопок, канон живёт в чистом слое. Серых состояний в
+        // `AlertDialog` нет, поэтому `Move Up`/`Move Down` входят в меню всегда, когда узел
+        // reorderable; граница ряда и прочие отказы остаются на `MoveNodeCore`
+        // (`NBTE-MOVE … error=outrange`) — решение координатора S13 п.3.
+        //
+        // Тап по пункту закрывает диалог (колбэк `SetItems` срабатывает после закрытия) и запускает
+        // действие в рабочем потоке, ПЕРЕИСпользуя существующие ядра и их логи: Collapse/Expand →
+        // `ToggleTreeNodeCore` (NBTE-EXPAND/NBTE-COLLAPSE), Expand Children → `ExpandChildrenCore`,
+        // Expand Tree → `ExpandTreeCore`, Move Up/Move Down → `MoveNodeCore`
+        // (`NbtMoveLogic.OffsetUp`/`OffsetDown`). Каждое действие даёт ровно одну строку своего
+        // формата и ровно одну пересборку `NBTE-TREE` при успехе; выбор пункта НЕ печатает
+        // никаких отдельных строк (строка показа `NBTE-MENU` напечатана ДО диалога в `MenuCore`).
+        private void ShowNodeMenuDialog (DataNode node, List<NbtTreeMenuLogic.MenuItem> items)
+        {
+            if (node == null || items == null || items.Count == 0)
+                return;
+
+            string[] labels = new string[items.Count];
+
+            for (int i = 0; i < items.Count; i++)
+                labels[i] = NbtTreeMenuLogic.ItemText (items[i]);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder (this);
+            builder.SetTitle ("Node menu: " + NodePathOf (node));
+            builder.SetItems (labels, delegate (object sender, DialogClickEventArgs e) {
+                int picked = e.Which;
+
+                if (picked < 0 || picked >= items.Count)
+                    return;
+
+                NbtTreeMenuLogic.MenuItem item = items[picked];
+
+                RunModelAction ("menu:" + NbtTreeMenuLogic.Token (item), node, delegate (DataNode target) {
+                    switch (item) {
+                        case NbtTreeMenuLogic.MenuItem.Collapse:
+                        case NbtTreeMenuLogic.MenuItem.Expand:
+                            // раскрыть/свернуть — то же ядро, что у короткого тапа (NBTE-EXPAND/
+                            // NBTE-COLLAPSE + одна пересборка)
+                            return ToggleTreeNodeCore (target);
+
+                        case NbtTreeMenuLogic.MenuItem.ExpandChildren:
+                            return ExpandChildrenCore (target);
+
+                        case NbtTreeMenuLogic.MenuItem.ExpandTree:
+                            return ExpandTreeCore (target);
+
+                        case NbtTreeMenuLogic.MenuItem.MoveUp:
+                            return MoveNodeCore (target, NbtMoveLogic.OffsetUp);
+
+                        case NbtTreeMenuLogic.MenuItem.MoveDown:
+                            return MoveNodeCore (target, NbtMoveLogic.OffsetDown);
+
+                        default:
+                            // недостижимо: канон слоя покрывает все шесть пунктов
+                            ActionOutcome unknown = new ActionOutcome ();
+                            unknown.Rebuild = false;
+                            unknown.Failed = true;
+                            unknown.Note = "menu item is not supported: " + NbtTreeMenuLogic.Token (item);
+                            return unknown;
+                    }
+                });
+            });
+
+            builder.Show ();
+        }
+
+        // ФАЗА S13: пункт `Expand Children` контекстного меню — раскрыть ВСЕХ прямых детей узла
+        // (десктопный эталон — `_contextExpandChildren_Click`, `NodeTreeController.cs:865-871`:
+        // `foreach (TreeNode node in SelectedNode.Nodes) node.Expand ()`). Рабочий поток: `Expand ()`
+        // может лениво читать (у region/чанк-узлов — файл), поэтому на UI-потоке быть не должно
+        // (то же правило, что у `ToggleTreeNodeCore`). На КАЖДОГО реально раскрытого ребёнка
+        // (состояние перешло из свёрнутого в раскрытый) — ровно одна `NBTE-EXPAND <ребёнок>
+        // children=<N>` (печататель тот же, что у тапа — `NbtProbeLog.Expanded`); уже раскрытые
+        // и не раскрывшиеся дети строки не дают (исключение диагностируется одной `NBTE-FAIL`
+        // и не останавливает остальных детей). При нуле раскрытых — `Rebuild = false` и заметка
+        // с объяснением (NBTE-EXPAND нет, пересборка ничего бы не изменила).
+        private ActionOutcome ExpandChildrenCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string path = NodePathOf (node);
+            int expanded = 0;
+
+            foreach (DataNode child in node.Nodes) {
+                bool wasExpanded = child.IsExpanded;
+
+                try {
+                    child.Expand ();
+                } catch (Exception e) {
+                    // Ленивое чтение может упасть на битом поддереве — диагноз и продолжение
+                    // с остальными детьми (та же дисциплина, что у `ToggleTreeNodeCore`).
+                    NbtProbeLog.Failure (child.NodePath, e.GetType ().Name + ": " + e.Message);
+                    continue;
+                }
+
+                if (!wasExpanded && child.IsExpanded) {
+                    NbtProbeLog.Expanded (child, child.Nodes.Count);
+                    expanded++;
+                }
+            }
+
+            if (expanded == 0) {
+                outcome.Rebuild = false;
+                outcome.Note = "nothing to expand (children are already expanded or absent): " + path;
+                return outcome;
+            }
+
+            outcome.Rebuild = true;
+            outcome.Note = "expanded children: " + path + " (" + expanded + ")";
+
+            return outcome;
+        }
+
+        // ФАЗА S13: пункт `Expand Tree` контекстного меню — рекурсивно раскрыть ВСЕХ потомков
+        // узла (десктопный эталон — `_contextExpandTree_Click`, `NodeTreeController.cs:873-878`:
+        // `SelectedNode.ExpandAll ()`). Рабочий поток (те же причины, что у `ExpandChildrenCore`).
+        // На КАЖДОГО реально раскрытого потомка (свёрнутый и ИМЕЮЩИЙ детей; уже раскрытый или
+        // бездетный — пропуск) — ровно одна `NBTE-EXPAND <узел> children=<N>`; обход
+        // глубина-в-глубину НЕ останавливается на уже раскрытых узлах (их дети могут быть
+        // свёрнуты). При нуле раскрытых — `Rebuild = false` и заметка с объяснением
+        // (NBTE-EXPAND нет).
+        private ActionOutcome ExpandTreeCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string path = NodePathOf (node);
+            int expanded = ExpandTreeCoreWalk (node);
+
+            if (expanded == 0) {
+                outcome.Rebuild = false;
+                outcome.Note = "nothing to expand (the subtree is already fully expanded): " + path;
+                return outcome;
+            }
+
+            outcome.Rebuild = true;
+            outcome.Note = "expanded tree: " + path + " (" + expanded + ")";
+
+            return outcome;
+        }
+
+        // Рекурсивный обход потомков (helper `ExpandTreeCore`): возвращает число реально
+        // раскрытых узлов; строка `NBTE-EXPAND` печатается здесь — на каждый такой узел.
+        private static int ExpandTreeCoreWalk (DataNode node)
+        {
+            int expanded = 0;
+
+            foreach (DataNode child in node.Nodes) {
+                bool wasExpanded = child.IsExpanded;
+
+                // Свёрнутый узел С детьми раскрываем; бездетный (или уже раскрытый) — пропуск
+                // (у бездетного `Expand ()` ничего не поменяло бы, а строка врали бы о действии).
+                if (!wasExpanded && child.HasUnexpandedChildren) {
+                    try {
+                        child.Expand ();
+                    } catch (Exception e) {
+                        NbtProbeLog.Failure (child.NodePath, e.GetType ().Name + ": " + e.Message);
+                    }
+                }
+
+                if (!wasExpanded && child.IsExpanded) {
+                    NbtProbeLog.Expanded (child, child.Nodes.Count);
+                    expanded++;
+                }
+
+                // Обход продолжается вглубь и у уже раскрытых узлов: их дети могут быть свёрнуты.
+                expanded += ExpandTreeCoreWalk (child);
+            }
+
+            return expanded;
         }
 
         // ---- фаза S11b: пакетное удаление набора выбора (рабочий поток) ----
@@ -5420,6 +5724,12 @@ namespace NBTExplorer.Android
                     // нет — AndroidFormHost не трогается), поэтому `SetAutoReply` не нужен.
                     outcome = ClearListCore (node);
                     break;
+
+                // ФАЗА S13: вид `menu:` НЕ вводится — контекстное меню ТОЛЬКО интерактивно (кнопка
+                // `Menu` панели действий, `DoMenu`/`MenuCore`/`ShowNodeMenuDialog`). Скриптового
+                // входа у него нет: состав меню считается от ЖИВОГО состояния модели и выбора, а
+                // действия пунктов — это обычные операции существующих видов whitelist
+                // (`NbtEditScript.AllKinds` = 30 не менялся: `KnownKinds` — эталон s8probe).
 
                 case "touch":
                     // фаза S11a: «правка в себя» — то же ядро `EditNodeCore`, значение берётся из

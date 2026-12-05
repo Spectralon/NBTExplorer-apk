@@ -1,0 +1,86 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S13 (вне solution; в сборку продукта не входит): КОНТЕКСТНОЕ МЕНЮ узлов
+    дерева — ЧИСТЫЙ слой `NBTExplorer.Android\NbtTreeMenuLogic.cs`, формат `NBTE-MENU` и
+    ДИСЦИПЛИНА проводки в `MainActivity.cs` / `strings.xml`.
+
+    ЭТАЛОН ПОВЕДЕНИЯ — десктопный `NodeTreeController.BuildNodeContextMenu`
+    (`NBTExplorer\Controllers\NodeTreeController.cs:804-851`) и МОДЕЛЬ (`NBTModel/**`, которая не
+    правится ни строкой). Две осознанные девиации Android-адаптации (решения координатора, спека
+    S13 п.«Решения» 1-3): `Open in Explorer` не переносится (в режиме дерева `DirectoryDataNode`
+    не встречается), серых состояний в `AlertDialog` нет — `Move Up`/`Move Down` входят в меню
+    всегда, когда узел `CanReoderNode`, а отказы границы ряда остаются на `MoveNodeCore`.
+
+    Скриптового входа `nbte-act menu:` НЕТ (меню — только интерактив): whitelist
+    `NbtEditScript.AllKinds` = 30 не менялся, зонд это проверяет.
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
+    алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs  — ЧИСТЫЙ слой фазы S13: `MenuItem`
+                                                         (6 пунктов), `Token`/`ItemText`,
+                                                         `BuildMenu` (десктопный канон),
+                                                         `MenuItemsText`, константы отказов
+                                                         `NoMenuItemsError`/`NodeRequiredError`;
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs       — печататель `Menu` и эталонный регэксп
+                                                         `MenuPattern`/`MenuRx` (прежние форматы
+                                                         не тронуты — сверка в секции 5);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs     — whitelist `nbte-act` (AllKinds = 30,
+                                                         вида `menu:` НЕТ);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs     — слой фазы S11b (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs   — слой фазы S11a (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs      — слой фазы S12a (пункты меню
+                                                         `Move Up`/`Move Down` ведут в `MoveNodeCore`
+                                                         с тем же каноном смещений);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs      — слой фазы S8 (сверка, что не затронут).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники собирает
+    net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся), поэтому
+    формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) композиция меню на НАСТОЯЩИХ узлах копий `level.dat` и `r.0.0.mca`
+    (корень файла/region/чанка — свёрнутый `expand` и раскрытый `collapse,expandchildren,expandtree`;
+    compound `Data`/`Player`/`Sections`-потомок — по факту модели; `Pos`-скаляр-ребёнок списка —
+    `moveup,movedown` (reorderable без детей); листовой скаляр `Difficulty`/`V` — отказ
+    `no menu items`; `null` — отказ `node required`); 2) канон токенов и текстов (`Token`,
+    `ItemText`, `MenuItemsText`, алфавит `MenuRx`); 3) строгость `MenuRx` (чужой алфавит пунктов,
+    пустое `items=`, лишние поля, похожие префиксы, регистр, пробелы); 4) формат `NBTE-MENU`
+    ЭТАЛОННЫМ печатателем (строки успеха и `-`-ветки, группы `MenuRx`, санитайз пути); 5)
+    НЕИЗМЕНЕННОСТЬ прежних форматов (`NBTE-CLEAR`/`NBTE-MOVE` эталонными печатателями + их
+    регэкспы) и отсутствие вида `menu:` в whitelist; 6) дисциплина исходников: литерал `NBTE-MENU`
+    только в `NbtProbeLog.cs` (динамический обход всех 17 `.cs` каталога проекта), чистота
+    `NbtTreeMenuLogic.cs` (ни `Android.`/`Java.`/`System.Drawing`/логгера), активные проверки
+    проводки в `MainActivity.cs` (числа вхождений ИЗ ЗАМЕРА), эталоны `MainActivity.cs`,
+    `strings.xml` (65 записей, `act_menu`, тексты пунктов диалога В ресурсах отсутствуют),
+    `NbtProbeLog.cs` и `NbtTreeMenuLogic.cs` ПОСЛЕ правок этой фазы; 7) эталонные sha256
+    `NBTModel.dll` (модель не менялась); 8) побайтовая неизменность исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s13work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с дефисами по
+    бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` / `RESULT: FAIL (n)`; код возврата =
+    число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s13probe</AssemblyName>
+    <RootNamespace>S13Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

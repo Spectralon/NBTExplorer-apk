@@ -136,4 +136,15 @@
   <string name="act_move_up">Move up</string>
   <string name="act_move_down">Move down</string>
   <string name="act_clear_list">Clear list</string>
+
+  <!--
+    Подпись кнопки `Menu` фазы S13 — триггер Android-адаптации контекстного меню узлов дерева
+    (четвёртая кнопка третьего ряда панели действий). Контракт смока тот же: кнопка ищется в
+    `uiautomator dump` по атрибуту text=, поэтому подпись обязана быть ресурсной и буквально
+    сверяемой. Тексты ПУНКТОВ меню самого диалога (`Collapse`/`Expand`/`Expand Children`/
+    `Expand Tree`/`Move Up`/`Move Down`) в strings.xml НЕ кладутся: это тексты диалога
+    (`AlertDialog` + `SetItems`), а не подписи кнопок, их канон живёт в чистом слое
+    `NbtTreeMenuLogic.ItemText` (решение координатора S13 п.3).
+  -->
+  <string name="act_menu">Menu</string>
 </resources>

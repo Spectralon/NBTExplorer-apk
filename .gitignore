@@ -23,3 +23,6 @@ TestResults/
 
 # артефакты сборки NuGet (создаются dotnet, в git не входят)
 NBTExplorer.Android/NuGet/
+
+# артефакты NuGet (создаются dotnet build, в git не входят)
+NuGet/

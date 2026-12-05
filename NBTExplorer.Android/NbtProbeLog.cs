@@ -52,6 +52,11 @@ namespace NBTExplorer.Android
     // ниже, в блоке «фаза S12b»:
     //   NBTE-CLEAR <nodePath> old=<N> new=<N> result=<ok|fail>[ error=<токен>]
     //
+    // Новая строка фазы S13 (контекстное меню узлов дерева — Android-адаптация десктопного
+    // `BuildNodeContextMenu`) — добавлена БЕЗ изменения перечисленных выше форматов; её печататель
+    // и эталонный регэксп — ниже, в блоке «фаза S13»:
+    //   NBTE-MENU <nodePath> items=<tok,tok,…|->
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -531,6 +536,40 @@ namespace NBTExplorer.Android
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex ClearRx = new Regex (ClearPattern, RegexOptions.CultureInvariant);
 
+        // ----- фаза S13: контекстное меню узлов дерева -----
+        //
+        //   NBTE-MENU <nodePath> items=<tok,tok,…|->
+        //       РОВНО ОДНА строка на ПОКАЗ меню (меню показывает кнопка `Menu` панели действий —
+        //       Android-адаптация десктопного `BuildNodeContextMenu`,
+        //       `NBTExplorer\Controllers\NodeTreeController.cs:804-851`). Строка печатается ДО
+        //       диалога и в рабочем потоке: состав меню там же считается
+        //       (`NbtTreeMenuLogic.BuildMenu`), сам диалог строк не печатает. При отказе — ровно
+        //       одна `NBTE-FAIL menu error=<текст>` и НИ ОДНОЙ строки MENU (формат требует
+        //       непустого списка пунктов: пустой состав — это отказ, а не показ пустого меню).
+        //   поля:
+        //     `<nodePath>` — путь узла, ДЛЯ КОТОРОГО построено меню (`DataNode.NodePath`,
+        //          например `/level.dat/Data/Player`). Санитайз обычный (пробел → `_`,
+        //          перевод строки → `¶`), пустое/null → `-`;
+        //     `items=` — состав меню: токены пунктов через запятую в порядке списка; алфавит
+        //          СТРОГО `collapse|expandchildren|expandtree|expand|moveup|movedown` (канон —
+        //          `NbtTreeMenuLogic.Token`, тот же алфавит, что в регэксп); `-` — списка нет
+        //          (печататель такое значение поддерживает, но в продукции всегда печатается
+        //          непустой состав: пустой отказывается ДО печати строки). Строгий алфавит
+        //          отвергает пункты ЧУЖИХ доменов (например `clear` из S9 или `add` из S11b) и
+        //          битые списки (`collapse,`, `,expand`, дубли полей). Строка НЕ является строкой
+        //          изменения дерева: дерево перестраивают ТОЛЬКО действия пунктов меню (каждое
+        //          даёт ровно одну `NBTE-TREE`), само меню модель не меняет.
+        //     ^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown)(,(collapse|expandchildren|expandtree|expand|moveup|movedown))*)$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в настоящем
+        // файле; в `MainActivity.cs` / `NbtTreeMenuLogic.cs` — только вызовы печатателя и тексты
+        // пунктов (проверяет зонд `scripts\verify\s13probe`).
+
+        // Эталонный шаблон строки показа меню (тот же текст, что в комментарии выше).
+        public const string MenuPattern = @"^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown)(,(collapse|expandchildren|expandtree|expand|moveup|movedown))*)$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
+        public static readonly Regex MenuRx = new Regex (MenuPattern, RegexOptions.CultureInvariant);
 
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
@@ -742,6 +781,20 @@ namespace NBTExplorer.Android
                 line += " error=" + Safe (error);
 
             Info (line);
+        }
+
+        // ----- фаза S13: печататель строки показа меню (формат — см. блок «фаза S13» выше) ----
+        //
+        // РОВНО ОДНА строка на ПОКАЗ меню; печатается из ОДНОЙ точки (`MainActivity.MenuCore`),
+        // поэтому «одна строка на показ» обеспечивается структурой кода. `nodePath` — путь узла,
+        // для которого построено меню; `items` — состав меню в каноне
+        // (`NbtTreeMenuLogic.MenuItemsText`: токены через запятую, `-` у пустого списка).
+        // Значения проходят тот же санитайз, что все строки S8…S12b: пробел → `_`, перевод строки
+        // → `¶`, пусто/null → `-`.
+        public static void Menu (string nodePath, string items)
+        {
+            Info ("NBTE-MENU " + Safe (Fallback (nodePath, "-"))
+                  + " items=" + Safe (Fallback (items, "-")));
         }
 
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.
