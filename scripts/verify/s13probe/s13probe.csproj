@@ -18,13 +18,17 @@
     Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
     алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
       ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs  — ЧИСТЫЙ слой фазы S13: `MenuItem`
-                                                         (6 пунктов), `Token`/`ItemText`,
-                                                         `BuildMenu` (десктопный канон),
+                                                         (7 пунктов после расширения S16:
+                                                         + `SelectChildren`), `Token`/`ItemText`,
+                                                         `BuildMenu` (десктопный канон +
+                                                         Android-дополнение S16: `selectchildren`
+                                                         после move-блока у узлов С детьми),
                                                          `MenuItemsText`, константы отказов
                                                          `NoMenuItemsError`/`NodeRequiredError`;
       ..\..\..\NBTExplorer.Android\NbtProbeLog.cs       — печататель `Menu` и эталонный регэксп
-                                                         `MenuPattern`/`MenuRx` (прежние форматы
-                                                         не тронуты — сверка в секции 5);
+                                                         `MenuPattern`/`MenuRx` (алфавит `items=`
+                                                         расширен фазой S16 токеном `selectchildren`;
+                                                         прежние форматы не тронуты — сверка в секции 5);
       ..\..\..\NBTExplorer.Android\NbtEditScript.cs     — whitelist `nbte-act` (AllKinds = 30,
                                                          вида `menu:` НЕТ);
       ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs     — слой фазы S11b (сверка, что не затронут);
@@ -39,21 +43,23 @@
     формат проверяется НАСТОЯЩИМ печатателем.
 
     Покрывается (секции): 1) композиция меню на НАСТОЯЩИХ узлах копий `level.dat` и `r.0.0.mca`
-    (корень файла/region/чанка — свёрнутый `expand` и раскрытый `collapse,expandchildren,expandtree`;
-    compound `Data`/`Player`/`Sections`-потомок — по факту модели; `Pos`-скаляр-ребёнок списка —
-    `moveup,movedown` (reorderable без детей); листовой скаляр `Difficulty`/`V` — отказ
-    `no menu items`; `null` — отказ `node required`); 2) канон токенов и текстов (`Token`,
-    `ItemText`, `MenuItemsText`, алфавит `MenuRx`); 3) строгость `MenuRx` (чужой алфавит пунктов,
-    пустое `items=`, лишние поля, похожие префиксы, регистр, пробелы); 4) формат `NBTE-MENU`
-    ЭТАЛОННЫМ печатателем (строки успеха и `-`-ветки, группы `MenuRx`, санитайз пути); 5)
-    НЕИЗМЕНЕННОСТЬ прежних форматов (`NBTE-CLEAR`/`NBTE-MOVE` эталонными печатателями + их
-    регэкспы) и отсутствие вида `menu:` в whitelist; 6) дисциплина исходников: литерал `NBTE-MENU`
-    только в `NbtProbeLog.cs` (динамический обход всех 17 `.cs` каталога проекта), чистота
-    `NbtTreeMenuLogic.cs` (ни `Android.`/`Java.`/`System.Drawing`/логгера), активные проверки
-    проводки в `MainActivity.cs` (числа вхождений ИЗ ЗАМЕРА), эталоны `MainActivity.cs`,
-    `strings.xml` (65 записей, `act_menu`, тексты пунктов диалога В ресурсах отсутствуют),
-    `NbtProbeLog.cs` и `NbtTreeMenuLogic.cs` ПОСЛЕ правок этой фазы; 7) эталонные sha256
-    `NBTModel.dll` (модель не менялась); 8) побайтовая неизменность исходных фикстур после прогона.
+    ПОСЛЕ расширения S16 (корень файла/region/чанка — свёрнутый `expand,selectchildren` и
+    раскрытый `collapse,expandchildren,expandtree,selectchildren`; compound `Data`/`Player` —
+    по факту модели; ребёнок списка `Pos` — `moveup,movedown` (reorderable без детей — `selectchildren`
+    НЕ включается); reorderable-ребёнок `Sections` — `expand,moveup,movedown,selectchildren`;
+    листовой скаляр `Difficulty`/`V` — отказ `no menu items`; `null` — отказ `node required`);
+    2) канон токенов и текстов (`Token`, `ItemText`, `MenuItemsText`, алфавит `MenuRx` — 7 членов);
+    3) строгость `MenuRx` (чужой алфавит пунктов, пустое `items=`, лишние поля, похожие префиксы,
+    регистр, пробелы); 4) формат `NBTE-MENU` ЭТАЛОННЫМ печатателем (строки успеха и `-`-ветки,
+    группы `MenuRx`, санитайз пути); 5) НЕИЗМЕНЕННОСТЬ прежних форматов (`NBTE-CLEAR`/`NBTE-MOVE`
+    эталонными печатателями + их регэкспы) и отсутствие вида `menu:` в whitelist; 6) дисциплина
+    исходников: литерал `NBTE-MENU` только в `NbtProbeLog.cs` (динамический обход всех 20 `.cs`
+    каталога проекта), чистота `NbtTreeMenuLogic.cs` (ни `Android.`/`Java.`/`System.Drawing`/
+    логгера), активные проверки проводки в `MainActivity.cs` (числа вхождений ИЗ ЗАМЕРА), эталоны
+    `MainActivity.cs`, `strings.xml` (67 записей после S16: + `act_json`; тексты пунктов диалога
+    В ресурсах отсутствуют, включая `Select children`), `NbtProbeLog.cs` и `NbtTreeMenuLogic.cs`
+    ПОСЛЕ правок фазы S16; 7) эталонные sha256 `NBTModel.dll` (модель не менялась);
+    8) побайтовая неизменность исходных фикстур после прогона.
 
     Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
     <repo>\.tmp\s13work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.

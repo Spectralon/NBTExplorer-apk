@@ -57,12 +57,12 @@ namespace S12Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S15 (undo последнего мутационного
-        //      изменения: стек снапшотов, хук в RunModelAction, DoUndo/UndoCore, кнопка `Undo`;
-        //      прежние проводки S12a/S12b/S13/S14 сохранены): побайтовая сверка не даёт
-        //      незаметным дополнительным правкам пройти мимо зонда ----
-        private const int MainActivityLines = 6568;
-        private const long MainActivityBytes = 408608L;
+        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S16 (JSON-экспорт: кнопка `JSON`
+        //      второго ряда, ActionState.CanJson, DoJson/JsonExportCore; пункт меню «Select
+        //      children» и SelectChildrenCore; прежние проводки S12a/S12b/S13/S14/S15 сохранены):
+        //      побайтовая сверка не даёт незаметным дополнительным правкам пройти мимо зонда ----
+        private const int MainActivityLines = 6762;
+        private const long MainActivityBytes = 423744L;
 
         // ============================================================
         //  мини-раннер
@@ -1981,8 +1981,8 @@ namespace S12Probe
             Check (stringsText != null, "strings.xml прочитан");
 
             // ---- эталон записи и новые ключи ----
-            EqI (CountOccurrences (stringsText, "<string"), 66,
-                 "в strings.xml ровно 66 записей: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 + 1 кнопка `Menu` S13 + 1 кнопка `Undo` S15")
+            EqI (CountOccurrences (stringsText, "<string"), 67,
+                 "в strings.xml ровно 67 записей: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 + 1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16")
             ;
             EqI (CountOccurrences (stringsText, "name=\"act_move_up\""), 1, "ключ `act_move_up` объявлен РОВНО один раз");
             EqI (CountOccurrences (stringsText, "name=\"act_move_down\""), 1, "ключ `act_move_down` объявлен РОВНО один раз");

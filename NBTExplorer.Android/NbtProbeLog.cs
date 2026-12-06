@@ -68,6 +68,16 @@ namespace NBTExplorer.Android
     // форматов; её печататель и эталонный регэксп — ниже, в блоке «фаза S15»:
     //   NBTE-UNDO <docPath> result=ok|fail[ error=<токен>]
     //
+    // Новая строка фазы S16 (JSON-экспорт открытого документа — Android-extra: десктопный аналог
+    // живёт вне приложения, в утилите NBTUtil) — добавлена БЕЗ изменения перечисленных выше
+    // форматов; её печататель и эталонный регэксп — ниже, в блоке «фаза S16»:
+    //   NBTE-JSON <docPath> bytes=<N> result=ok|fail[ error=<токен>]
+    //
+    // Расширение фазы S16 (НЕ ломает формат): у строки показа меню `NBTE-MENU … items=…` к
+    // алфавиту пунктов добавлен токен `selectchildren` (пункт меню «Select children» — выбор
+    // ВСЕХ прямых детей узла; канон — `NbtTreeMenuLogic.Token`); прежние составы и
+    // регэксп-поведение для них не изменились.
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -562,22 +572,23 @@ namespace NBTExplorer.Android
         //          например `/level.dat/Data/Player`). Санитайз обычный (пробел → `_`,
         //          перевод строки → `¶`), пустое/null → `-`;
         //     `items=` — состав меню: токены пунктов через запятую в порядке списка; алфавит
-        //          СТРОГО `collapse|expandchildren|expandtree|expand|moveup|movedown` (канон —
-        //          `NbtTreeMenuLogic.Token`, тот же алфавит, что в регэксп); `-` — списка нет
+        //          СТРОГО `collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren`
+        //          (канон — `NbtTreeMenuLogic.Token`, тот же алфавит, что в регэксп; токен
+        //          `selectchildren` добавлен фазой S16 — пункт «Select children»); `-` — списка нет
         //          (печататель такое значение поддерживает, но в продукции всегда печатается
         //          непустой состав: пустой отказывается ДО печати строки). Строгий алфавит
         //          отвергает пункты ЧУЖИХ доменов (например `clear` из S9 или `add` из S11b) и
         //          битые списки (`collapse,`, `,expand`, дубли полей). Строка НЕ является строкой
         //          изменения дерева: дерево перестраивают ТОЛЬКО действия пунктов меню (каждое
         //          даёт ровно одну `NBTE-TREE`), само меню модель не меняет.
-        //     ^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown)(,(collapse|expandchildren|expandtree|expand|moveup|movedown))*)$
+        //     ^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren)(,(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren))*)$
         //
         // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в настоящем
         // файле; в `MainActivity.cs` / `NbtTreeMenuLogic.cs` — только вызовы печатателя и тексты
         // пунктов (проверяет зонд `scripts\verify\s13probe`).
 
         // Эталонный шаблон строки показа меню (тот же текст, что в комментарии выше).
-        public const string MenuPattern = @"^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown)(,(collapse|expandchildren|expandtree|expand|moveup|movedown))*)$";
+        public const string MenuPattern = @"^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren)(,(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren))*)$";
 
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex MenuRx = new Regex (MenuPattern, RegexOptions.CultureInvariant);
@@ -654,6 +665,43 @@ namespace NBTExplorer.Android
 
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex UndoRx = new Regex (UndoPattern, RegexOptions.CultureInvariant);
+
+        // ----- фаза S16: JSON-экспорт открытого документа -----
+        //
+        //   NBTE-JSON <docPath> bytes=<N> result=ok|fail[ error=<токен>]
+        //       РОВНО ОДНА строка на КАЖДУЮ попытку JSON-экспорта (кнопка `JSON` второго ряда
+        //       панели действий, пятая; отказная тоже печатается: иначе «кнопка не сработала»
+        //       неотличима от «кнопки нет»). Android-extra: десктопный аналог живёт ВНЕ
+        //       приложения (утилита NBTUtil, `NBTUtil\Ops\JsonOperation.cs` → канон
+        //       `Substrate.Nbt.JSONSerializer.Serialize`; report.md §3 «Не реализовано:
+        //       JSON-экспорт из UI»). Канон данных экспорта — ЧИСТЫЙ слой `NbtJsonLogic`
+        //       (зеркало NBTUtil, ИЗМЕРЕН: массивы байт/инт — числовые, НЕ base64; short/long
+        //       массивы — числовые вместо легаси-дефекта «пустое значение»; форматирование —
+        //       STJ; девиации зафиксированы в комментариях слоя и в отчёте S16).
+        //   поля:
+        //     `<docPath>` — АБСОЛЮТНЫЙ ПУТЬ ФАЙЛА документа (тот же, что у `NBTE-TREE`/
+        //          `NBTE-SAVE`/`NBTE-STATE`/`NBTE-UNDO`). Санитайз обычный (пробел → `_`,
+        //          перевод строки → `¶`), пустое/null → `-` (ветка «нет документа»);
+        //     `bytes=` — число байт ЭКСПОРТИРОВАННОГО файла (длина записанных UTF-8 байтов =
+        //          размер файла на диске). При `fail` — 0 (ничего не записано);
+        //     `result=` — `ok` = файл записан (существующий файл ПЕРЕЗАПИСАН БЕЗ подтверждения
+        //          — девиация, зафиксированная спекой S16), `fail` = нет;
+        //     `error=` — только при `fail`: короткий токен БЕЗ пробелов из `NbtJsonLogic`
+        //          (`io` — сбой сериализации или записи файла; `none` — нет документа;
+        //          защитная ветка, UI-гейт `ActionState.CanJson` её недостижим).
+        //          Разделение обязательно: булева подмена «всё одно fail» скрывала причину в
+        //          S11b/S12a/S12b/S14/S15.
+        //     ^NBTE-JSON (\S+) bytes=(\d+) result=(ok|fail)(?: error=([a-z]+))?$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в
+        // настоящем файле; в `MainActivity.cs` / `NbtJsonLogic.cs` — только вызовы печатателя и
+        // токены отказа (проверяет зонд `scripts\verify\s16probe`).
+
+        // Эталонный шаблон строки JSON-экспорта (тот же текст, что в комментарии выше).
+        public const string JsonPattern = @"^NBTE-JSON (\S+) bytes=(\d+) result=(ok|fail)(?: error=([a-z]+))?$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
+        public static readonly Regex JsonRx = new Regex (JsonPattern, RegexOptions.CultureInvariant);
 
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
@@ -915,6 +963,27 @@ namespace NBTExplorer.Android
         public static void Undo (string docPath, bool ok, string error)
         {
             string line = "NBTE-UNDO " + Safe (Fallback (docPath, "-"))
+                          + " result=" + (ok ? "ok" : "fail");
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        // ----- фаза S16: печататель строки JSON-экспорта (формат — см. блок «фаза S16» выше) ----
+        //
+        // РОВНО ОДНА строка на КАЖДУЮ попытку экспорта; печатается из ОДНОЙ точки
+        // (`MainActivity.JsonExportCore`), поэтому «одна строка на попытку» обеспечивается
+        // структурой кода. `docPath` — путь документа (он же путь экспорта берётся из него с
+        // фиксированным суффиксом `.json` — канон `NbtJsonLogic.ExportPathOf`); `bytes` — число
+        // байт записанного файла (0 при отказе); `error` — короткий токен из `NbtJsonLogic`
+        // (`io`/`none`, только при `fail`). Значения проходят тот же санитайз, что все строки
+        // S8…S15: пробел → `_`, перевод строки → `¶`, пусто/null → `-`.
+        public static void Json (string docPath, int bytes, bool ok, string error)
+        {
+            string line = "NBTE-JSON " + Safe (Fallback (docPath, "-"))
+                          + " bytes=" + bytes.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " result=" + (ok ? "ok" : "fail");
 
             if (!string.IsNullOrEmpty (error))

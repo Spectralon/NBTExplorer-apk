@@ -217,6 +217,18 @@ namespace NBTExplorer.Android
         private Button _saveAction;
         private Button _doneAction;
 
+        // ФАЗА S16: кнопка `JSON` — экспорт открытого документа (Android-extra: десктопный аналог
+        // живёт ВНЕ приложения, в утилите NBTUtil). ПЯТАЯ кнопка ВТОРОГО ряда панели действий
+        // (`actions2`: Cut/Delete/Save/Done + JSON), вес 1, тот же `MakeAction` (подпись ресурсная
+        // `act_json` = `JSON` — контракт смока `text=`, report.md §6). Гейт — `ActionState.CanJson`
+        // = документ открыт (тот же рабочий поток, что `CanSave`); гашение на время рабочего
+        // потока — через `SetActionsEnabled`. Путь экспорта = `<FilePath документа>.json`
+        // (фиксированный суффикс; перезапись существующего файла БЕЗ подтверждения — девиация,
+        // зафиксирована в отчёте). Ровно одна `NBTE-JSON <docPath> bytes=<N> result=ok|fail
+        // [ error=<токен>]` на попытку (печататель `NbtProbeLog.Json`, формат — только там; канон
+        // данных — ЧИСТЫЙ слой `NbtJsonLogic`, зеркало `NBTUtil --json`, ИЗМЕРЕН).
+        private Button _jsonAction;
+
         // ФАЗА S12a-2: кнопки перемещения тега ВВЕРХ/ВНИЗ внутри упорядоченного контейнера
         // (третий ряд `_actionPanel`). Одиночные операции — по десктопному канону
         // `NodeTreeController.cs:529-535` (`MoveSelectionUp ()` = `MoveNodeUp (SelectedNode)`);
@@ -734,11 +746,19 @@ namespace NBTExplorer.Android
             _saveAction = MakeAction (actions2, Resource.String.act_save, delegate { DoSave (); });
             _doneAction = MakeAction (actions2, Resource.String.act_done, delegate { DoDone (); });
 
+            // ФАЗА S16: кнопка `JSON` — ПЯТАЯ во ВТОРОМ ряду (вес 1, тот же `MakeAction`): экспорт
+            // открытого документа в `<FilePath>.json`. Активность — из `ActionState.CanJson`
+            // (документ открыт, рабочий поток), гашение на время рабочего потока — через
+            // `SetActionsEnabled`; см. комментарий к полю `_jsonAction` выше и `DoJson`/
+            // `JsonExportCore` ниже.
+            _jsonAction = MakeAction (actions2, Resource.String.act_json, delegate { DoJson (); });
+
             _actionPanel.AddView (actions2);
 
             // РЯД ПЕРЕМЕЩЕНИЯ (фаза S12a-2): отдельным третьим рядом, а не в `actions2` — ряды S8
-            // (5 + 4 кнопки) уже размечены под смоук-координаты, а две широкие подписи
-            // `Move up`/`Move down` в шестикнопочный ряд влезли бы с обрезкой. Тот же `MakeAction`
+            // (5 + 4 кнопки; фазой S16 во втором ряду появилась пятая `JSON`) уже размечены под
+            // смоук-координаты, а две широкие подписи `Move up`/`Move down` в шестикнопочный ряд
+            // влезли бы с обрезкой. Тот же `MakeAction`
             // (подпись из strings.xml, по умолчанию выключена, вес 1): неактивные кнопки видимы.
             LinearLayout actions3 = new LinearLayout (this);
             actions3.Orientation = Orientation.Horizontal;
@@ -2267,6 +2287,13 @@ namespace NBTExplorer.Android
             public bool CanDelete;
             public bool CanSave;
 
+            // фаза S16: JSON-экспорт доступен, когда ДОКУМЕНТ ОТКРЫТ — тот же гейт, что `CanSave`
+            // (спека S16, часть A п.2), считанный тем же рабочим потоком. Region-документы тоже
+            // активны: экспорт корня region — пустой компаунд (чанки — не `TagDataNode`), а
+            // `NBTUtil` region-документы отвергает вовсе (`JsonOperation.CanProcess`) — ограничение
+            // зафиксировано в отчёте S16.
+            public bool CanJson;
+
             // фаза S12a-2: перемещение вверх/вниз выбранного узла. Считается ТОЛЬКО в рабочем потоке
             // (обёртки `NbtMoveLogic.MoveNodeUpPred`/`MoveNodeDownPred` читают модельные
             // `CanMoveNodeUp`/`CanMoveNodeDown`) и ТОЛЬКО для одиночного выбора: групповой гейт
@@ -2515,6 +2542,11 @@ namespace NBTExplorer.Android
 
             state.CanSave = (doc != null);
 
+            // фаза S16: гейт кнопки `JSON` — ТОТ ЖЕ «документ открыт», что и `CanSave` (спека S16,
+            // часть A п.2): сериализация и запись `<FilePath>.json` выполняются в `JsonExportCore`
+            // (рабочий поток `RunModelAction`); модель для гейта не читается глубже наличия узла.
+            state.CanJson = (doc != null);
+
             // фаза S9b-2: searchable-флаг считается здесь, а не в обработчике клика:
             // `NbtSearchLogic.IsSearchable` — это `DataNode.CanSearchNode` (свойство модели), и брать
             // его с UI-потока нельзя. Корень берётся тот же, что у ядер (`SearchScopeRoot`):
@@ -2573,6 +2605,9 @@ namespace NBTExplorer.Android
             _deleteAction.Enabled = state.CanDelete;
             _saveAction.Enabled = state.CanSave;
 
+            // фаза S16: кнопка `JSON` — из флага, посчитанного рабочим потоком (документ открыт)
+            _jsonAction.Enabled = state.CanJson;
+
             // фаза S12a-2: кнопки перемещения — из полей одиночного гейта, посчитанных рабочим
             // потоком (при множественном выборе они уже `false`)
             _moveUpAction.Enabled = state.CanMoveUp;
@@ -2613,6 +2648,11 @@ namespace NBTExplorer.Android
             _cutAction.Enabled = enabled;
             _deleteAction.Enabled = enabled;
             _saveAction.Enabled = enabled;
+
+            // фаза S16: ОБЯЗАТЕЛЬНАЯ точка — кнопка `JSON` гаснет вместе со всей панелью на время
+            // рабочего потока (`BeginBusy`), иначе тап попал бы в запись файла во время чужой
+            // операции; реальная активность возвращается через `ApplyActionState`
+            _jsonAction.Enabled = enabled;
 
             // фаза S12a-2: ОБЯЗАТЕЛЬНАЯ точка — новые кнопки обязаны гаснуть вместе с остальной
             // панелью на время рабочего потока (`BeginBusy`), иначе тап по ним попал бы в модель
@@ -3228,6 +3268,73 @@ namespace NBTExplorer.Android
             RunModelAction ("save", doc, delegate (DataNode target) { return SaveDocumentCore (target, null); });
         }
 
+        // ФАЗА S16: `JSON` — экспорт открытого документа (кнопка `JSON`, ВТОРОЙ ряд панели
+        // действий). Объект операции — ДОКУМЕНТ ЦЕЛИКОМ (как у `save`), выбор не требуется.
+        // Ровно одна `NBTE-JSON` на попытку печатается в `JsonExportCore` (рабочий поток).
+        private void DoJson ()
+        {
+            DataNode doc = DocumentNode ();
+            if (doc == null) {
+                _statusNote = "no open document";
+                SetSummary (BuildSummaryText ());
+                return;
+            }
+
+            RunModelAction ("json", doc, delegate (DataNode target) { return JsonExportCore (target); });
+        }
+
+        // NBTE-JSON <docPath> bytes=<N> result=ok|fail[ error=<токен>] — РОВНО ОДНА строка на
+        // попытку (отказная тоже: иначе «кнопка не сработала» неотличима от «кнопки нет»).
+        // Канон данных — ЧИСТЫЙ слой `NbtJsonLogic` (зеркало `NBTUtil --json`, ИЗМЕРЕН: файл-
+        // уровень — корневой компаунд tag-детей документа, `level.dat` → `{"Data": …}`; массивы
+        // байт/инт — числовые; short/long массивы — числовые вместо легаси-дефекта «пустое
+        // значение»; форматирование — STJ; девиации — в комментариях слоя и в отчёте S16).
+        // Путь = `<FilePath документа>.json` (фиксированный суффикс `NbtJsonLogic.ExportPathOf`;
+        // ПЕРЕЗАПИСЬ существующего файла БЕЗ подтверждения — девиация, зафиксированная спекой
+        // S16 часть A п.3 и в отчёте). При успехе `Rebuild = false` (экспорт модель и дерево НЕ
+        // меняет — ни `NBTE-TREE`, ни пересборки), Note = `json: <path> (<N> bytes)`. Токены:
+        // `io` — сбой сериализации/записи; `none` — нет документа (защитная ветка; гейт
+        // `ActionState.CanJson` её недостижим — как «no open document» у `SaveDocumentCore`).
+        private ActionOutcome JsonExportCore (DataNode doc)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            outcome.Rebuild = false;
+
+            if (doc == null) {
+                NbtProbeLog.Json ("-", 0, false, NbtJsonLogic.NoneError);
+                outcome.Failed = true;
+                outcome.Note = "JSON FAILED: нет открытого документа";
+                return outcome;
+            }
+
+            // Путь документа — тот же, что у `NBTE-SAVE`/`NBTE-TREE` (снимок `_document.FilePath`
+            // в рабочем потоке — та же дисциплина, что у `SaveDocumentCore`).
+            string docPath = (_document != null && !string.IsNullOrEmpty (_document.FilePath))
+                ? _document.FilePath
+                : doc.NodePath;
+            string jsonPath = NbtJsonLogic.ExportPathOf (docPath);
+
+            try {
+                string json = NbtJsonLogic.SerializeDocument (doc);
+                byte[] bytes = Encoding.UTF8.GetBytes (json);
+
+                // Перезапись без подтверждения — девиация спеки S16 (фиксирована выше).
+                File.WriteAllBytes (jsonPath, bytes);
+
+                // `bytes=` — число байт записанного файла (равно длине UTF-8-последовательности).
+                NbtProbeLog.Json (docPath, bytes.Length, true, null);
+
+                outcome.Note = "json: " + jsonPath + " (" + bytes.Length + " bytes)";
+            } catch (Exception e) {
+                NbtProbeLog.Json (docPath, 0, false, NbtJsonLogic.IoError);
+                outcome.Failed = true;
+                outcome.Note = "JSON FAILED " + jsonPath + ": " + e.GetType ().Name + ": " + e.Message;
+            }
+
+            return outcome;
+        }
+
         // Закрыть панель и снять выбор: узел и раскрытость дерева остаются в модели.
         private void DoDone ()
         {
@@ -3608,6 +3715,12 @@ namespace NBTExplorer.Android
         // диалога и в рабочем потоке; при отказе — ровно одна `NBTE-FAIL menu error=<текст>` и
         // НИ ОДНОЙ MENU-строки. Скриптового вида `nbte-act menu:` НЕТ (меню — только интерактив;
         // см. комментарий у case-блока диспетчера ниже).
+        //
+        // ФАЗА S16: в меню добавлен пункт `Select children` (`NbtTreeMenuLogic.MenuItem.
+        // SelectChildren`, токен `selectchildren`) — выбрать ВСЕХ прямых детей узла; исполнение —
+        // `SelectChildrenCore` (на каждого ребёнка строка `NBTE-SELECT … action=add …` + одна
+        // пересборка `NBTE-TREE`). Скриптовый вид `nbte-act` для операции НЕ вводился (whitelist
+        // `NbtEditScript.AllKinds` = 30 не менялся).
 
         // NBTE-MENU <nodePath> items=<tok,tok,…|->
         //
@@ -3665,9 +3778,12 @@ namespace NBTExplorer.Android
         // действие в рабочем потоке, ПЕРЕИСпользуя существующие ядра и их логи: Collapse/Expand →
         // `ToggleTreeNodeCore` (NBTE-EXPAND/NBTE-COLLAPSE), Expand Children → `ExpandChildrenCore`,
         // Expand Tree → `ExpandTreeCore`, Move Up/Move Down → `MoveNodeCore`
-        // (`NbtMoveLogic.OffsetUp`/`OffsetDown`). Каждое действие даёт ровно одну строку своего
-        // формата и ровно одну пересборку `NBTE-TREE` при успехе; выбор пункта НЕ печатает
-        // никаких отдельных строк (строка показа `NBTE-MENU` напечатана ДО диалога в `MenuCore`).
+        // (`NbtMoveLogic.OffsetUp`/`OffsetDown`), Select children (фаза S16) → `SelectChildrenCore`
+        // (на каждого ребёнка строка `NBTE-SELECT … action=add …` + одна пересборка `NBTE-TREE`).
+        // Каждое действие даёт ровно одну строку своего формата и ровно одну пересборку
+        // `NBTE-TREE` при успехе (у `Select children` строк выбора РОВНО ПО ЧИСЛУ ДЕТЕЙ — политика
+        // печатей канона `SelectCore`); выбор пункта НЕ печатает никаких отдельных строк (строка
+        // показа `NBTE-MENU` напечатана ДО диалога в `MenuCore`).
         private void ShowNodeMenuDialog (DataNode node, List<NbtTreeMenuLogic.MenuItem> items)
         {
             if (node == null || items == null || items.Count == 0)
@@ -3708,8 +3824,14 @@ namespace NBTExplorer.Android
                         case NbtTreeMenuLogic.MenuItem.MoveDown:
                             return MoveNodeCore (target, NbtMoveLogic.OffsetDown);
 
+                        case NbtTreeMenuLogic.MenuItem.SelectChildren:
+                            // ФАЗА S16: выбрать ВСЕХ прямых детей узла — на каждого ребёнка тот же
+                            // core, что у скриптового `selectadd:` (строка `NBTE-SELECT … action=add
+                            // …`), затем одна пересборка `NBTE-TREE` (см. `SelectChildrenCore` ниже)
+                            return SelectChildrenCore (target);
+
                         default:
-                            // недостижимо: канон слоя покрывает все шесть пунктов
+                            // недостижимо: канон слоя покрывает все семь пунктов
                             ActionOutcome unknown = new ActionOutcome ();
                             unknown.Rebuild = false;
                             unknown.Failed = true;
@@ -3823,6 +3945,78 @@ namespace NBTExplorer.Android
             }
 
             return expanded;
+        }
+
+        // ФАЗА S16: пункт `Select children` контекстного меню — выбрать ВСЕХ прямых детей узла
+        // (Android-extra: десктопного аналога пункта нет). Рабочий поток: у свёрнутого узла дети
+        // ещё не прочитаны (пункт включается предикатом `HasUnexpandedChildren || Nodes.Count > 0`
+        // `NbtTreeMenuLogic.BuildMenu`, поэтому `Expand ()` обязателен — ленивое чтение, на
+        // UI-потоке быть не должно; та же дисциплина, что у `ExpandChildrenCore`).
+        //
+        // На КАЖДОГО прямого ребёнка — ТЕМ ЖЕ core, что у скриптового `selectadd:` (`SelectCore`
+        // с видом `selectadd` по `child.NodePath`): политика печатей канона `SelectCore` даёт на
+        // каждого ребёнка РОВНО ОДНУ строку `NBTE-SELECT … action=add …` (`Applied` — путь
+        // добавлен, `NoChange` — уже был в наборе и первичен; обе честные, обе печатаются), живой
+        // набор `_selection` и первичный узел `_selected` продвигаются добавлениями. Затем
+        // `Rebuild = true` — РОВНО ОДНА пересборка `NBTE-TREE` на всю операцию (подсветка всех
+        // выбранных строк ставится в `RebuildTree` → `SyncSelectionChrome`).
+        //
+        // При нуле детей ветка НЕДОСТИЖИМА в продукции (пункт меню не включается —
+        // `NbtTreeMenuLogic.BuildMenu`), но защита на месте (спека S16, часть B п.2): отказ без
+        // строк состояний, модель не тронута. Скриптового вида `nbte-act` для этой операции НЕТ
+        // (whitelist `NbtEditScript.AllKinds` = 30 не менялся — меню только интерактив).
+        private ActionOutcome SelectChildrenCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            if (node == null) {
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "select children refused: node required";
+                return outcome;
+            }
+
+            // Ленивое чтение (рабочий поток): у свёрнутого узла дети могли ещё не быть прочитаны.
+            try {
+                node.Expand ();
+            } catch (Exception e) {
+                NbtProbeLog.Failure (node.NodePath, e.GetType ().Name + ": " + e.Message);
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "select children failed: " + NodePathOf (node);
+                return outcome;
+            }
+
+            // Защита на месте: ноль детей — ветка недостижима (пункт не включается), но есть.
+            if (node.Nodes.Count == 0) {
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "select children refused: the node has no children";
+                return outcome;
+            }
+
+            // Тот же core, что у скриптового `selectadd:` — `SelectCore`. Снимок скоупа строится
+            // из документа (`SelectCore` читает из него `DocRoot`/`DocPath` — первое поле строк
+            // `NBTE-SELECT`; остальные поля скоупа этому core не нужны — дисциплина `CaptureScope`:
+            // снимок делает вызывающий, рабочий поток живёт со своим снимком).
+            ScriptScope scope = new ScriptScope ();
+            scope.DocRoot = DocumentNode ();
+            scope.DocPath = (_document != null && !string.IsNullOrEmpty (_document.FilePath))
+                ? _document.FilePath
+                : NodePathOf (scope.DocRoot);
+
+            foreach (DataNode child in node.Nodes) {
+                // На каждого прямого ребёнка — `SelectCore` по `child.NodePath`: РОВНО ОДНА
+                // `NBTE-SELECT … action=add …` (политика `Applied`/`NoChange` канона); отказы
+                // (теоретически невозможные сразу после перечисления) диагностирует сам core.
+                SelectCore (scope, "selectadd", child.NodePath);
+            }
+
+            // РОВНО ОДНА пересборка на всю операцию (не по строке на ребёнка).
+            outcome.Rebuild = true;
+            outcome.Note = "selected children: " + NodePathOf (node) + " (" + node.Nodes.Count + ")";
+
+            return outcome;
         }
 
         // ---- фаза S11b: пакетное удаление набора выбора (рабочий поток) ----

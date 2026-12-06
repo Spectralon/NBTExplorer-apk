@@ -1,0 +1,112 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S16 (вне solution; в сборку продукта не входит): JSON-экспорт документа
+    из UI (ЧИСТЫЙ слой `NBTExplorer.Android\NbtJsonLogic.cs` — зеркало канона экспорта `NBTUtil`
+    (флаг json), формат `NBTE-JSON`) + пункт меню «Select children» (ЧИСТЫЙ слой
+    `NBTExplorer.Android\NbtTreeMenuLogic.cs`, расширение алфавита `MenuRx`) + ДИСЦИПЛИНА
+    проводки в `MainActivity.cs` / `strings.xml`.
+
+    Канон JSON ИЗМЕРЕН в фазе S16 (журнал .tmp\s12b-status.txt, шаг 0): writer —
+    `NBTUtil\Ops\JsonOperation.cs` → `Substrate.Nbt.JSONSerializer.Serialize`; замер на копии
+    фикстуры level.dat и на синтетическом файле со ВСЕМИ типами тегов:
+      • TAG_ByteArray/TAG_IntArray — ЧИСЛОВЫЕ массивы (НЕ base64: ветка Convert.ToBase64String
+        в JSONSerializer.SerializeScaler — МЁРТВЫЙ код);
+      • TAG_ShortArray/TAG_LongArray — у NBTUtil ПУСТО (легаси-дефект: невалидный JSON);
+        девиация S16: в NbtJsonLogic числовые массивы (пустой файл невалиден, а таблица канона
+        требует JSON-значений для этих типов);
+      • числа float/double — InvariantCulture .NET 8 (кратчайшая обратимая форма; замер:
+        Utf8JsonWriter.WriteNumberValue == ToString(InvariantCulture) побайтово);
+      • форматирование текста — STJ (два пробела, Indented=true); канон — НА УРОВНЕ РАЗБОРА
+        (в .NET 8 у JsonWriterOptions нет IndentCharacter — табы NBTUtil недостижимы).
+
+    Пункт меню «Select children» — Android-дополнение (десктопного аналога нет): включается у
+    узла С детьми (`HasUnexpandedChildren || Nodes.Count > 0`), идёт ПОСЛЕ move-пунктов;
+    исполнение (`MainActivity.SelectChildrenCore`) — на каждого прямого ребёнка тот же core,
+    что у скриптового `selectadd:` (РОВНО ОДНА `NBTE-SELECT … action=add …`), затем одна
+    пересборка `NBTE-TREE`; скриптового вида `nbte-act` НЕ вводился (AllKinds = 30).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не
+    копии алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtJsonLogic.cs      — НОВЫЙ чистый слой S16: канон
+                                                         Serialize/SerializeDocument/ExportPathOf,
+                                                         токены io/none, суффикс .json;
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs  — слой S13 + пункт S16 SelectChildren
+                                                         (Token/ItemText/BuildMenu);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs       — печататель `Json` и эталонный регэксп
+                                                         `JsonPattern`/`JsonRx` + расширенный
+                                                         алфавит `MenuPattern`/`MenuRx`
+                                                         (+selectchildren); прежние форматы
+                                                         не тронуты — сверка в секции 5;
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs     — whitelist `nbte-act` (AllKinds = 30,
+                                                          вида `selectchildren` НЕТ) и
+                                                          `FindByPath`;
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs      — слой S8 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs     — слой выбора S11b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs   — слой S11a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs      — слой S12a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs     — слой S12b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs — слой S14 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtUndoLogic.cs      — слой S15 (сверка, что не затронут).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники
+    собирает net8.0-консоль, и есть доказательство чистоты слоя (для NbtJsonLogic.cs —
+    доказательство доступности System.Text.Json из BCL на net8.0; на net8.0-android —
+    тот же BCL, PackageReference не нужен). Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся),
+    поэтому формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) таблица канона скалярных типов ИЗМЕРЕННАЯ и ЗАКРЕПЛЁННАЯ (точные
+    тексты чисел/строк, parse-round-trip массивов и контейнеров, валидность вывода для ВСЕХ
+    типов, включая TAG_ShortArray/TAG_LongArray — девиация 1; TAG_Null → пустая строка —
+    зеркало SerializeScaler); 2) round-trip канона НА ФИКСТУРЕ level.dat: file-экспорт
+    SerializeDocument → `{"Data": …}` (36 ключей, Difficulty=2, Pos=3 числа, Inventory/EnderItems
+    — пустые массивы) + ГЛУБОКОЕ СРАВНЕНИЕ с замеренным выводом NBTUtil (встроенный литерал
+    level.json) + сверка значений с моделью + region-документ → пустой корень (ограничение);
+    3) композиция меню ПОСЛЕ расширения S16 (свёрнутый/раскрытый Pos/Data/корень/чанок —
+    +selectchildren; reorderable-лист без детей — без selectchildren; Difficulty/V — отказ;
+    null — node required; enum 7 членов; Token/ItemText/MenuItemsText); 4) формат `NBTE-JSON`
+    ЭТАЛОННЫМ печатателем (строки успеха/отказа io/none, санитайз, tag logcat) + строгость
+    `JsonRx`; 5) НЕИЗМЕНЕННОСТЬ прежних форматов (NBTE-MENU/CLEAR/MOVE/UNDO/STATE эталонными
+    печатателями + их регэкспы; MenuRx принимает прежние составы и selectchildren; ни одна
+    прежняя строка не матчится JsonRx) и whitelist без вида `selectchildren`; 6) дисциплина
+    исходников: литерал `NBTE-JSON` только в `NbtProbeLog.cs` (динамический обход всех 20 .cs),
+    чистота `NbtJsonLogic.cs`, активные проверки проводки в `MainActivity.cs` (числа вхождений
+    ИЗ ЗАМЕРА), эталоны `MainActivity.cs`, `NbtProbeLog.cs`, `NbtTreeMenuLogic.cs`,
+    `NbtJsonLogic.cs`, `strings.xml` (67 записей, `act_json`) ПОСЛЕ правок этой фазы;
+    7) эталонные sha256 `NBTModel.dll` (модель не менялась); 8) побайтовая неизменность
+    исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s16work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s16probe</AssemblyName>
+    <RootNamespace>S16Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference.
+         System.Text.Json (используется NbtJsonLogic.cs) — BCL net8.0, отдельный пакет не нужен. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtJsonLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtUndoLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

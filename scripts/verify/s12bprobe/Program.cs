@@ -65,10 +65,10 @@ namespace S12BProbe
 
         // ---- эталоны исходников ПОСЛЕ правок подфазы S12b-1 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `NbtProbeLog.cs` правился
-        //      фазами S13/S14/S15 (форматы `NBTE-MENU`/`NBTE-STATE`/`NBTE-UNDO`) — эталон переснят
-        //      ПОСЛЕ правки S15 ----
-        private const int ProbeLogLines = 955;
-        private const long ProbeLogBytes = 85131L;
+        //      фазами S13/S14/S15/S16 (форматы `NBTE-MENU`/`NBTE-STATE`/`NBTE-UNDO`/`NBTE-JSON`
+        //      + алфавит `items=` +selectchildren) — эталон переснят ПОСЛЕ правки S16 ----
+        private const int ProbeLogLines = 1024;
+        private const long ProbeLogBytes = 91834L;
         private const int ScriptLines = 756;
         private const long ScriptBytes = 47833L;
         private const int ClearLines = 397;
@@ -83,12 +83,12 @@ namespace S12BProbe
         private const int ClearCommentDecor = 35;   // пустые `//` и разделители `// =====`
         private const int ClearCommentQuote = 9;    // цитаты кода модели и идентификаторы
 
-        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S15 (undo последнего
-        //      мутационного изменения; проводки S12b-2/S13/S14 сохранены; значения ИЗМЕРЕНЫ) ----
-        private const int MainActivityLines = 6568;
-        private const long MainActivityBytes = 408608L;
-        private const int StringsLines = 158;
-        private const long StringsBytes = 12177L;
+        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S16 (JSON-экспорт +
+        //      «Select children»; проводки S12b-2/S13/S14/S15 сохранены; значения ИЗМЕРЕНЫ) ----
+        private const int MainActivityLines = 6762;
+        private const long MainActivityBytes = 423744L;
+        private const int StringsLines = 166;
+        private const long StringsBytes = 12809L;
 
         // ---- модель: эталоны текстовых размеров (не правятся) ----
         private const int TagListDataNodeLines = 135;
@@ -96,8 +96,9 @@ namespace S12BProbe
         private const int DataNodeLines = 412;
 
         // число .cs в каталоге Android-проекта (NbtClearLogic.cs фазы S12b + NbtTreeMenuLogic.cs
-        // фазы S13 + NbtTreeStateLogic.cs фазы S14 + NbtUndoLogic.cs фазы S15)
-        private const int ProjectCsFiles = 19;
+        // фазы S13 + NbtTreeStateLogic.cs фазы S14 + NbtUndoLogic.cs фазы S15 + NbtJsonLogic.cs
+        // фазы S16)
+        private const int ProjectCsFiles = 20;
 
         // ============================================================
         //  мини-раннер

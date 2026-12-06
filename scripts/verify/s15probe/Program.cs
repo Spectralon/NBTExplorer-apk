@@ -72,23 +72,25 @@ namespace S15Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S15 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S16 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6568;
-        private const long MainActivityBytes = 408608L;
+        private const int MainActivityLines = 6762;
+        private const long MainActivityBytes = 423744L;
 
-        // NbtUndoLogic.cs — НОВЫЙ чистый слой фазы S15.
+        // NbtUndoLogic.cs — чистый слой фазы S15 (в S16 НЕ менялся).
         private const int UndoLogicLines = 207;
         private const long UndoLogicBytes = 13432L;
 
-        // NbtProbeLog.cs — эталон ПОСЛЕ добавления формата S15 (UndoPattern/UndoRx/Undo).
-        private const int ProbeLogLines = 955;
-        private const long ProbeLogBytes = 85131L;
+        // NbtProbeLog.cs — эталон ПОСЛЕ добавления формата S16 `NBTE-JSON` (JsonPattern/JsonRx/Json
+        // + алфавит `MenuPattern`/`MenuRx` +selectchildren); формат S15 (UndoPattern/UndoRx/Undo)
+        // не тронут.
+        private const int ProbeLogLines = 1024;
+        private const long ProbeLogBytes = 91834L;
 
-        // strings.xml — эталон ПОСЛЕ добавления подписи `act_undo` (66 записей).
-        private const int StringsLines = 158;
-        private const long StringsBytes = 12177L;
-        private const int StringsRecords = 66;
+        // strings.xml — эталон ПОСЛЕ добавления подписи `act_json` фазы S16 (67 записей).
+        private const int StringsLines = 166;
+        private const long StringsBytes = 12809L;
+        private const int StringsRecords = 67;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `undo:` не вводился): эталон s14probe.
         private const int ScriptLines = 756;
@@ -118,8 +120,8 @@ namespace S15Probe
         private const int MainUndoLiteral = 0;          // литерал формата в MainActivity запрещён
         private const int MainUndoNameLiteral = 0;      // имя `nbte_undo_` в MainActivity запрещено (канон — только в слое)
 
-        // число .cs в каталоге Android-проекта (с добавлением NbtUndoLogic.cs)
-        private const int ProjectCsFiles = 19;
+        // число .cs в каталоге Android-проекта (NbtUndoLogic.cs S15 + NbtJsonLogic.cs S16)
+        private const int ProjectCsFiles = 20;
 
         // ============================================================
         //  мини-раннер

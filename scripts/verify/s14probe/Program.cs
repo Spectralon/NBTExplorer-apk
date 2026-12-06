@@ -59,22 +59,22 @@ namespace S14Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S15 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S16 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6568;
-        private const long MainActivityBytes = 408608L;
+        private const int MainActivityLines = 6762;
+        private const long MainActivityBytes = 423744L;
 
         // NbtTreeStateLogic.cs — эталон ПОСЛЕ правки S14b (SectionSep = '\u001E', урок
-        // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15 НЕ менялся.
+        // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15/S16 НЕ менялся.
         private const int StateLines = 175;
         private const long StateBytes = 12440L;
-        private const int ProbeLogLines = 955;
-        private const long ProbeLogBytes = 85131L;
+        private const int ProbeLogLines = 1024;
+        private const long ProbeLogBytes = 91834L;
 
-        // strings.xml в фазе S14 НЕ менялся; в фазе S15 добавлена подпись `act_undo` (66 записей).
-        private const int StringsLines = 158;
-        private const long StringsBytes = 12177L;
-        private const int StringsRecords = 66;
+        // strings.xml в фазе S14 НЕ менялся; S15 добавила `act_undo` (66), S16 — `act_json` (67).
+        private const int StringsLines = 166;
+        private const long StringsBytes = 12809L;
+        private const int StringsRecords = 67;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `state:` не вводился): эталон s13probe.
         private const int ScriptLines = 756;
@@ -96,8 +96,9 @@ namespace S14Probe
         private const int MainLayerRefs = 5;            // Serialize + TryDeserialize + CorruptError + два IoError
         private const int MainStateLiteral = 0;         // литерал формата в MainActivity запрещён
 
-        // число .cs в каталоге Android-проекта (с добавлением NbtTreeStateLogic.cs и NbtUndoLogic.cs)
-        private const int ProjectCsFiles = 19;
+        // число .cs в каталоге Android-проекта (NbtTreeStateLogic.cs S14 + NbtUndoLogic.cs S15
+        // + NbtJsonLogic.cs S16)
+        private const int ProjectCsFiles = 20;
 
         // ============================================================
         //  мини-раннер

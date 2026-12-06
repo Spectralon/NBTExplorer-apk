@@ -46,6 +46,14 @@ namespace NBTExplorer.Android
     // десктопа (`Collapse`, `Expand`, `Expand Children`, `Expand Tree`, `Move Up`, `Move Down`):
     // это тексты ДИАЛОГА (не подписи кнопок), поэтому в `strings.xml` их нет — канон живёт здесь.
     //
+    // ФАЗА S16: в меню добавлен пункт `SelectChildren` (`Select children`) — Android-дополнение
+    // (десктопного аналога нет): выбрать ВСЕХ прямых детей узла. Включение — у узла ЕСТЬ дети
+    // (`HasUnexpandedChildren || Nodes.Count > 0`), пункт идёт ПОСЛЕ move-пунктов; лист без
+    // детей пункт не получает. Исполнение — `MainActivity.SelectChildrenCore` (рабочий поток):
+    // на каждого прямого ребёнка — тот же core, что у скриптового `selectadd:` (строка
+    // `NBTE-SELECT … action=add …`), затем одна пересборка `NBTE-TREE`; вид скриптового
+    // `nbte-act` НЕ вводился (whitelist `NbtEditScript.AllKinds` = 30 не менялся).
+    //
     // ============================================================
     //  Что читает модель (единственный источник фактов; модель НЕ правится)
     // ============================================================
@@ -81,8 +89,11 @@ namespace NBTExplorer.Android
         // ============================================================
         //
         // Порядок объявления = порядок в десктопном меню (сначала ветка раскрытия/сворачивания,
-        // затем перемещение). Токены — для поля `items=` строки `NBTE-MENU` (алфавит зафиксирован
-        // регэкспом `NbtProbeLog.MenuRx`), тексты — для пунктов диалога `AlertDialog.SetItems`.
+        // затем перемещение); Android-дополнение фазы S16 (`SelectChildren`) объявлено последним
+        // и входит в меню ПОСЛЕ move-пунктов (порядок: expand-блок, move-блок, SelectChildren —
+        // спека S16, часть B п.1). Токены — для поля `items=` строки `NBTE-MENU` (алфавит
+        // зафиксирован регэкспом `NbtProbeLog.MenuRx`), тексты — для пунктов диалога
+        // `AlertDialog.SetItems`.
         public enum MenuItem
         {
             Collapse,
@@ -91,6 +102,7 @@ namespace NBTExplorer.Android
             Expand,
             MoveUp,
             MoveDown,
+            SelectChildren,
         }
 
         // Короткий токен пункта для лога (нижний регистр, без пробелов).
@@ -109,6 +121,8 @@ namespace NBTExplorer.Android
                     return "moveup";
                 case MenuItem.MoveDown:
                     return "movedown";
+                case MenuItem.SelectChildren:
+                    return "selectchildren";
                 default:
                     return "-";
             }
@@ -133,13 +147,16 @@ namespace NBTExplorer.Android
                     return "Move Up";
                 case MenuItem.MoveDown:
                     return "Move Down";
+                case MenuItem.SelectChildren:
+                    return "Select children";
                 default:
                     return "-";
             }
         }
 
         // ============================================================
-        //  Состав меню (десктопный канон `BuildNodeContextMenu` без `Open in Explorer`)
+        //  Состав меню (десктопный канон `BuildNodeContextMenu` без `Open in Explorer`
+        //  плюс Android-дополнение фазы S16 — `SelectChildren` после move-блока)
         // ============================================================
         //
         // `refusal` — текст отказа (`NoMenuItemsError`/`NodeRequiredError`) при пустом списке,
@@ -184,6 +201,16 @@ namespace NBTExplorer.Android
 
             // `DirectoryDataNode` → `Open in Explorer` НЕ переносится (решение 1: в режиме дерева
             // этот узел не встречается).
+
+            // Ветка фазы S16: `Select children` — Android-дополнение (на десктопе такого пункта
+            // нет): выбрать ВСЕХ прямых детей узла. Включение — тот же предикат детей, что у
+            // ветки раскрытия (`HasUnexpandedChildren || Nodes.Count > 0`, посчитан выше в
+            // `hasChildren`); пункт добавляется ПОСЛЕ move-пунктов (порядок: expand-блок,
+            // move-блок, SelectChildren — спека S16, часть B п.1). Лист без детей пункт НЕ
+            // получает: если пунктов не осталось, отказ `no menu items` не меняется.
+            if (hasChildren) {
+                items.Add (MenuItem.SelectChildren);
+            }
 
             if (items.Count == 0) {
                 refusal = NoMenuItemsError;

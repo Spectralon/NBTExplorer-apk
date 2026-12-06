@@ -16,6 +16,12 @@ namespace S13Probe
     // `MainActivity.cs` / `strings.xml`. Скриптового входа `nbte-act menu:` НЕТ (меню — только
     // интерактив), whitelist `NbtEditScript.AllKinds` = 30 не менялся.
     //
+    // ФАЗА S16 РАСШИРИЛА слой пунктом `SelectChildren` (Android-дополнение: выбрать ВСЕХ прямых
+    // детей узла; токен `selectchildren` добавлен в алфавит `NbtProbeLog.MenuRx`): enum — 7
+    // членов, композиции меню — +selectchildren ПОСЛЕ move-блока у узлов С детьми, лист — без
+    // пункта (отказ `no menu items` не меняется). Эталонные размеры/числа проводки пересняты
+    // ПОСЛЕ правок S16 (MainActivity.cs, NbtProbeLog.cs, strings.xml, NbtTreeMenuLogic.cs).
+    //
     // ЭТАЛОН ПОВЕДЕНИЯ — десктопный `NodeTreeController.BuildNodeContextMenu`
     // (`NBTExplorer\Controllers\NodeTreeController.cs:804-851`) и МОДЕЛЬ (`NBTModel/**`, которая
     // не правится ни строкой). Две осознанные девиации Android-адаптации (решения координатора,
@@ -63,20 +69,21 @@ namespace S13Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S15 (значения ИЗМЕРЕНЫ на этой сборке;
-        //      любое незаметное добавление в эти файлы сломает сверку). `MainActivity.cs` и
-        //      `NbtProbeLog.cs` правились фазами S14/S15 (проводка сохранения состояния дерева,
-        //      формат `NBTE-STATE` и проводка undo + формат `NBTE-UNDO`); слой S13
-        //      (`NbtTreeMenuLogic.cs`) НЕ менялся ----
-        private const int MainActivityLines = 6568;
-        private const long MainActivityBytes = 408608L;
-        private const int ProbeLogLines = 955;
-        private const long ProbeLogBytes = 85131L;
-        private const int MenuLines = 220;
-        private const long MenuBytes = 13567L;
-        private const int StringsLines = 158;
-        private const long StringsBytes = 12177L;
-        private const int StringsRecords = 66;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S16 (значения ИЗМЕРЕНЫ на этой сборке;
+        //      любое незаметное добавление в эти файлы сломает сверку). `MainActivity.cs`,
+        //      `NbtProbeLog.cs` и `strings.xml` правились фазами S14/S15/S16 (проводка сохранения
+        //      состояния дерева, форматы `NBTE-STATE`/`NBTE-UNDO`/`NBTE-JSON`, кнопка `JSON` и
+        //      пункт меню «Select children»); слой S13 (`NbtTreeMenuLogic.cs`) РАСШИРЕН фазой
+        //      S16 пунктом `SelectChildren` (7 членов enum, токен `selectchildren`) ----
+        private const int MainActivityLines = 6762;
+        private const long MainActivityBytes = 423744L;
+        private const int ProbeLogLines = 1024;
+        private const long ProbeLogBytes = 91834L;
+        private const int MenuLines = 247;
+        private const long MenuBytes = 16019L;
+        private const int StringsLines = 166;
+        private const long StringsBytes = 12809L;
+        private const int StringsRecords = 67;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (whitelist `menu:` не вводился): эталон s12bprobe.
         private const int ScriptLines = 756;
@@ -93,7 +100,7 @@ namespace S13Probe
         private const int MainCanMenu = 3;             // поле ActionState + гейт + ApplyActionState
         private const int MainMoveNodeCore = 6;        // было 4 (S12a) + два пункта меню
         private const int MainToggleCore = 3;          // определение + тап + пункт меню Collapse/Expand
-        private const int MainLayerRefs = 16;          // обращений к NbtTreeMenuLogic в коде
+        private const int MainLayerRefs = 17;          // обращений к NbtTreeMenuLogic в коде (16 S13 + case SelectChildren S16)
         private const int MainMenuKind = 2;            // RunModelAction ("menu", …) + Failure ("menu", …)
         private const int MainShowMenu = 4;            // поле + запись + две читки в RunModelAction
         private const int MainMenuField = 4;           // объявление + MakeAction + Apply + SetEnabled
@@ -102,15 +109,15 @@ namespace S13Probe
         // ---- языковая дисциплина комментариев слоя (значения ИЗМЕРЕНЫ этим прогоном; полнострачные
         //      комментарии слоя, то есть строки, где до `//` нет кода). Без кириллицы заведомо только
         //      разделители `// ====`, пустые `//` и строки-цитаты с идентификаторами/путями модели ----
-        private const int MenuCommentLines = 102;
-        private const int MenuCommentCyrillic = 69;
-        private const int MenuCommentLatin = 33;
-        private const int MenuCommentDecor = 23;   // пустые `//` и разделители `// =====`
-        private const int MenuCommentQuote = 10;   // цитаты кода модели и идентификаторы
+        private const int MenuCommentLines = 120;
+        private const int MenuCommentCyrillic = 85;
+        private const int MenuCommentLatin = 35;
+        private const int MenuCommentDecor = 24;   // пустые `//` и разделители `// =====`
+        private const int MenuCommentQuote = 11;   // цитаты кода модели и идентификаторы
 
         // число .cs в каталоге Android-проекта (NbtTreeMenuLogic.cs фазы S13 + NbtTreeStateLogic.cs
-        // фазы S14 + NbtUndoLogic.cs фазы S15)
-        private const int ProjectCsFiles = 19;
+        // фазы S14 + NbtUndoLogic.cs фазы S15 + NbtJsonLogic.cs фазы S16)
+        private const int ProjectCsFiles = 20;
 
         // ============================================================
         //  мини-раннер
@@ -459,31 +466,37 @@ namespace S13Probe
                 string refusal;
 
                 // (А) корень файла, СВЁРНУТ: дети есть (ленивое чтение: `HasUnexpandedChildren` =
-                // `!IsExpanded`, `NbtFileDataNode.cs:94-97`), не reorderable → только `expand`
-                EqS (MenuTokens (doc, out refusal), "expand",
-                     "корень level.dat (свёрнут): дети есть, не reorderable → [expand]");
+                // `!IsExpanded`, `NbtFileDataNode.cs:94-97`), не reorderable → `expand` +
+                // `selectchildren` (Android-дополнение S16: пункт включается у узла С детьми,
+                // идёт ПОСЛЕ move-блока)
+                EqS (MenuTokens (doc, out refusal), "expand,selectchildren",
+                     "корень level.dat (свёрнут): дети есть, не reorderable → [expand, selectchildren]");
                 EqS (refusal, null, "корень level.dat: отказа нет");
 
-                // (Б) Data (compound, свёрнут) → [expand]
+                // (Б) Data (compound, свёрнут) → [expand, selectchildren]
                 DataNode data = Walk (doc, "Data");
                 Check (data != null, "узел Data найден под корнем level.dat");
-                EqS (MenuTokens (data, out refusal), "expand", "Data (compound, свёрнут): [expand]");
+                EqS (MenuTokens (data, out refusal), "expand,selectchildren", "Data (compound, свёрнут): [expand, selectchildren]");
 
-                // (В) Player (compound, свёрнут) → [expand]
+                // (В) Player (compound, свёрнут) → [expand, selectchildren]
                 DataNode player = Walk (doc, "Data", "Player");
                 Check (player != null, "узел Player найден под Data");
-                EqS (MenuTokens (player, out refusal), "expand", "Player (compound, свёрнут): [expand]");
+                EqS (MenuTokens (player, out refusal), "expand,selectchildren", "Player (compound, свёрнут): [expand, selectchildren]");
 
-                // (Г) Pos (TAG_List, свёрнут, дети есть) → [expand]; сам Pos НЕ reorderable
-                // (родитель — compound, `TagDataNode.cs:63`)
+                // (Г) Pos (TAG_List, свёрнут, дети есть) → [expand, selectchildren]; сам Pos НЕ
+                // reorderable (родитель — compound, `TagDataNode.cs:63`) — move-блока нет.
+                // УТОЧНЕНИЕ (S16, замер): пример спеки S16 «свёрнутый Pos → [Expand, MoveUp,
+                // MoveDown, SelectChildren]» моделью НЕ подтверждается: reorderable-контейнер
+                // с детьми — это ребёнок TAG_List (секция (С) ниже), а не Pos.
                 DataNode pos = Walk (doc, "Data", "Player", "Pos");
                 Check (pos != null, "список Pos найден под Player");
-                EqS (MenuTokens (pos, out refusal), "expand", "Pos (TAG_List, свёрнут, дети есть): [expand]");
+                EqS (MenuTokens (pos, out refusal), "expand,selectchildren", "Pos (TAG_List, свёрнут, дети есть, НЕ reorderable): [expand, selectchildren]");
                 Check (!pos.CanReoderNode, "Pos сам не reorderable (родитель — compound, не список)");
 
                 // (Д) листовой скаляр Difficulty (TAG_BYTE под compound): детей нет (у базового
                 // `DataNode.HasUnexpandedChildren` = false, скаляр не `Container`), не
-                // reorderable → ПУСТОЕ меню = отказ `no menu items`
+                // reorderable → ПУСТОЕ меню = отказ `no menu items` (пункт `Select children`
+                // фазы S16 на листе НЕ включается — отказ не меняется)
                 DataNode diff = Walk (doc, "Data", "Difficulty");
                 Check (diff != null, "тег Difficulty найден под Data");
                 string diffTokens = MenuTokens (diff, out refusal);
@@ -498,20 +511,20 @@ namespace S13Probe
                 EqI (nullMenu.Count, 0, "null-узел: меню пусто");
                 EqS (refusal, NbtTreeMenuLogic.NodeRequiredError, "null-узел: отказ `node required`");
 
-                // (Ж) корень файла ПОСЛЕ Expand → [collapse, expandchildren, expandtree]
+                // (Ж) корень файла ПОСЛЕ Expand → [collapse, expandchildren, expandtree, selectchildren]
                 doc.Expand ();
-                EqS (MenuTokens (doc, out refusal), "collapse,expandchildren,expandtree",
-                     "корень level.dat (раскрыт): [collapse, expandchildren, expandtree]");
+                EqS (MenuTokens (doc, out refusal), "collapse,expandchildren,expandtree,selectchildren",
+                     "корень level.dat (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
 
                 // (И) Data ПОСЛЕ Expand → тот же состав
                 data.Expand ();
-                EqS (MenuTokens (data, out refusal), "collapse,expandchildren,expandtree",
-                     "Data (раскрыт): [collapse, expandchildren, expandtree]");
+                EqS (MenuTokens (data, out refusal), "collapse,expandchildren,expandtree,selectchildren",
+                     "Data (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
 
-                // (К) Pos ПОСЛЕ Expand → [collapse, expandchildren, expandtree]
+                // (К) Pos ПОСЛЕ Expand → [collapse, expandchildren, expandtree, selectchildren]
                 pos.Expand ();
-                EqS (MenuTokens (pos, out refusal), "collapse,expandchildren,expandtree",
-                     "Pos (раскрыт): [collapse, expandchildren, expandtree]");
+                EqS (MenuTokens (pos, out refusal), "collapse,expandchildren,expandtree,selectchildren",
+                     "Pos (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
 
                 // (Л) ребёнок Pos (TAG_Double, лист, reorderable — родитель TAG_List,
                 // `TagDataNode.cs:173-182`): детей нет → только перемещение
@@ -532,28 +545,28 @@ namespace S13Probe
             if (reg != null) {
                 string refusal;
 
-                // (М) корень region, свёрнут → [expand] (дети есть: `!IsExpanded`,
+                // (М) корень region, свёрнут → [expand, selectchildren] (дети есть: `!IsExpanded`,
                 // `RegionFileDataNode.cs:57-60`; не reorderable: Capabilities = Search|Refresh)
-                EqS (MenuTokens (reg, out refusal), "expand", "корень region (свёрнут): [expand]");
+                EqS (MenuTokens (reg, out refusal), "expand,selectchildren", "корень region (свёрнут): [expand, selectchildren]");
 
-                // (Н) чанок 0.3 (свёрнут) → [expand] (`RegionChunkDataNode.cs:50-53`); имя чанка
-                // фикстуры — через точку (`RegionChunkDataNode.NodePathName` = `x.z`), чанок `0.3`
-                // использует s12bprobe (тот же замеренный факт)
+                // (Н) чанок 0.3 (свёрнут) → [expand, selectchildren] (`RegionChunkDataNode.cs:50-53`);
+                // имя чанка фикстуры — через точку (`RegionChunkDataNode.NodePathName` = `x.z`),
+                // чанок `0.3` использует s12bprobe (тот же замеренный факт)
                 DataNode chunk = Walk (reg, "0.3");
                 Check (chunk != null, "чанок 0.3 найден под корнем region (имена чанков фикстуры — через точку)");
 
                 if (chunk != null) {
-                    EqS (MenuTokens (chunk, out refusal), "expand", "чанок 0.3 (свёрнут): [expand]");
+                    EqS (MenuTokens (chunk, out refusal), "expand,selectchildren", "чанок 0.3 (свёрнут): [expand, selectchildren]");
 
-                    // (О) чанок ПОСЛЕ Expand → [collapse, expandchildren, expandtree]
+                    // (О) чанок ПОСЛЕ Expand → [collapse, expandchildren, expandtree, selectchildren]
                     chunk.Expand ();
-                    EqS (MenuTokens (chunk, out refusal), "collapse,expandchildren,expandtree",
-                         "чанок 0.3 (раскрыт): [collapse, expandchildren, expandtree]");
+                    EqS (MenuTokens (chunk, out refusal), "collapse,expandchildren,expandtree,selectchildren",
+                         "чанок 0.3 (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
 
-                    // (П) Level (compound под чанком, свёрнут) → [expand]
+                    // (П) Level (compound под чанком, свёрнут) → [expand, selectchildren]
                     DataNode level = Walk (chunk, "Level");
                     Check (level != null, "compound Level найден под чанком 0.0");
-                    EqS (MenuTokens (level, out refusal), "expand", "Level (compound, свёрнут): [expand]");
+                    EqS (MenuTokens (level, out refusal), "expand,selectchildren", "Level (compound, свёрнут): [expand, selectchildren]");
 
                     // (Р) листовой скаляр V (TAG_BYTE под Level) → отказ `no menu items`
                     DataNode v = Walk (chunk, "Level", "V");
@@ -563,7 +576,8 @@ namespace S13Probe
 
                     // (С) СВЁРНУТЫЙ СПИСОК С ДЕТЬМИ И REORDERABLE: Sections → первый ребёнок
                     // (compound, свёрнут, дети есть; родитель — TAG_List → reorderable) →
-                    // [expand, moveup, movedown]
+                    // [expand, moveup, movedown, selectchildren] (порядок S16: expand-блок,
+                    // move-блок, SelectChildren — у узла ЕСТЬ дети, пункт включается)
                     DataNode sections = Walk (chunk, "Level", "Sections");
                     Check (sections != null, "список Sections найден под Level");
 
@@ -573,8 +587,8 @@ namespace S13Probe
                         Check (section0 != null, "первый ребёнок списка Sections найден");
 
                         if (section0 != null) {
-                            EqS (MenuTokens (section0, out refusal), "expand,moveup,movedown",
-                                 "ребёнок Sections (compound, свёрнут, reorderable): [expand, moveup, movedown]");
+                            EqS (MenuTokens (section0, out refusal), "expand,moveup,movedown,selectchildren",
+                                 "ребёнок Sections (compound, свёрнут, reorderable, С детьми): [expand, moveup, movedown, selectchildren]");
                             EqS (refusal, null, "ребёнок Sections: отказа нет");
                         }
                     }
@@ -590,10 +604,10 @@ namespace S13Probe
         {
             Console.WriteLine ("--- 2. канон токенов и текстов (Token/ItemText/MenuItemsText + алфавит MenuRx) ---");
 
-            // ---- enum: ровно шесть членов в порядке объявления ----
+            // ---- enum: ровно СЕМЬ членов в порядке объявления (добавлен SelectChildren — S16) ----
             string[] names = Enum.GetNames (typeof (NbtTreeMenuLogic.MenuItem));
-            EqI (names.Length, 6, "enum MenuItem: ровно шесть членов");
-            string[] expectedOrder = new string[] { "Collapse", "ExpandChildren", "ExpandTree", "Expand", "MoveUp", "MoveDown" };
+            EqI (names.Length, 7, "enum MenuItem: ровно семь членов (S16: + SelectChildren)");
+            string[] expectedOrder = new string[] { "Collapse", "ExpandChildren", "ExpandTree", "Expand", "MoveUp", "MoveDown", "SelectChildren" };
 
             for (int i = 0; i < expectedOrder.Length; i++)
                 EqS (names[i], expectedOrder[i], "порядок членов enum MenuItem #" + Num (i));
@@ -605,6 +619,7 @@ namespace S13Probe
             EqS (NbtTreeMenuLogic.Token (NbtTreeMenuLogic.MenuItem.Expand), "expand", "Token (Expand) = `expand`");
             EqS (NbtTreeMenuLogic.Token (NbtTreeMenuLogic.MenuItem.MoveUp), "moveup", "Token (MoveUp) = `moveup`");
             EqS (NbtTreeMenuLogic.Token (NbtTreeMenuLogic.MenuItem.MoveDown), "movedown", "Token (MoveDown) = `movedown`");
+            EqS (NbtTreeMenuLogic.Token (NbtTreeMenuLogic.MenuItem.SelectChildren), "selectchildren", "Token (SelectChildren) = `selectchildren` (S16)");
 
             // ---- ItemText: десктопные тексты БЕЗ мнемоник и с КАПИТАЛИЗАЦИЕЙ десктопа ----
             EqS (NbtTreeMenuLogic.ItemText (NbtTreeMenuLogic.MenuItem.Collapse), "Collapse", "ItemText (Collapse) = `Collapse`");
@@ -613,6 +628,7 @@ namespace S13Probe
             EqS (NbtTreeMenuLogic.ItemText (NbtTreeMenuLogic.MenuItem.Expand), "Expand", "ItemText (Expand) = `Expand`");
             EqS (NbtTreeMenuLogic.ItemText (NbtTreeMenuLogic.MenuItem.MoveUp), "Move Up", "ItemText (MoveUp) = `Move Up`");
             EqS (NbtTreeMenuLogic.ItemText (NbtTreeMenuLogic.MenuItem.MoveDown), "Move Down", "ItemText (MoveDown) = `Move Down`");
+            EqS (NbtTreeMenuLogic.ItemText (NbtTreeMenuLogic.MenuItem.SelectChildren), "Select children", "ItemText (SelectChildren) = `Select children` (S16)");
 
             // ---- MenuItemsText: склейка токенов через запятую ----
             List<NbtTreeMenuLogic.MenuItem> all = new List<NbtTreeMenuLogic.MenuItem> ();
@@ -620,8 +636,8 @@ namespace S13Probe
             foreach (NbtTreeMenuLogic.MenuItem item in Enum.GetValues (typeof (NbtTreeMenuLogic.MenuItem)))
                 all.Add (item);
 
-            EqS (NbtTreeMenuLogic.MenuItemsText (all), "collapse,expandchildren,expandtree,expand,moveup,movedown",
-                 "MenuItemsText (все шесть): токены через запятую в порядке списка");
+            EqS (NbtTreeMenuLogic.MenuItemsText (all), "collapse,expandchildren,expandtree,expand,moveup,movedown,selectchildren",
+                 "MenuItemsText (все СЕМЬ): токены через запятую в порядке списка");
 
             List<NbtTreeMenuLogic.MenuItem> single = new List<NbtTreeMenuLogic.MenuItem> ();
             single.Add (NbtTreeMenuLogic.MenuItem.MoveUp);
@@ -662,6 +678,18 @@ namespace S13Probe
             RxOk ("NBTE-MENU /x items=moveup,movedown", NbtProbeLog.MenuRx, "состав reorderable-листа: законен");
             RxOk ("NBTE-MENU /x items=expand,moveup,movedown", NbtProbeLog.MenuRx,
                   "состав свёрнутого reorderable-контейнера: законен");
+
+            // составы с пунктом S16 `selectchildren` (алфавит MenuRx расширен фазой S16)
+            RxOk ("NBTE-MENU /x items=selectchildren", NbtProbeLog.MenuRx,
+                  "состав S16 (только selectchildren): законен");
+            RxOk ("NBTE-MENU /x items=expand,selectchildren", NbtProbeLog.MenuRx,
+                  "состав S16 (дети есть, не reorderable): законен");
+            RxOk ("NBTE-MENU /x items=collapse,expandchildren,expandtree,selectchildren", NbtProbeLog.MenuRx,
+                  "состав раскрытого compound + selectchildren (S16): законен");
+            RxOk ("NBTE-MENU /x items=expand,moveup,movedown,selectchildren", NbtProbeLog.MenuRx,
+                  "порядок expand, move, selectchildren (S16): законен");
+            RxNo ("NBTE-MENU /x items=selectkid", NbtProbeLog.MenuRx, "выдуманный токен S16 отвергнут");
+
             RxOk ("NBTE-MENU /x items=-", NbtProbeLog.MenuRx, "`-` (пустой список): законен");
             RxOk ("NBTE-MENU /level.dat/Data items=expandchildren", NbtProbeLog.MenuRx, "`expandchildren`: законен");
             RxOk ("NBTE-MENU /level.dat/Data items=expandtree", NbtProbeLog.MenuRx, "`expandtree`: законен");
@@ -803,7 +831,7 @@ namespace S13Probe
             string dir = RepoPath ("NBTExplorer.Android");
             string[] projectCs = Directory.GetFiles (dir, "*.cs", SearchOption.TopDirectoryOnly);
             EqI (projectCs.Length, ProjectCsFiles,
-                 "в каталоге проекта ровно " + Num (ProjectCsFiles) + " исходников (добавлен NbtTreeMenuLogic.cs)");
+                 "в каталоге проекта ровно " + Num (ProjectCsFiles) + " исходников (добавлен NbtTreeMenuLogic.cs S13 + NbtTreeStateLogic.cs S14 + NbtUndoLogic.cs S15 + NbtJsonLogic.cs S16)");
 
             string menuText = ReadSource (@"NBTExplorer.Android\NbtTreeMenuLogic.cs");
             string menuCode = StripComments (menuText ?? "");
@@ -958,13 +986,13 @@ namespace S13Probe
 
             // ---- (4) эталонные размеры изменённых и новых файлов ПОСЛЕ правок S14 (слой S13 не менялся) ----
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtTreeMenuLogic.cs")), MenuBytes,
-                 "NbtTreeMenuLogic.cs побайтовый размер " + Num (MenuBytes) + " B (эталон после S13)");
+                 "NbtTreeMenuLogic.cs побайтовый размер " + Num (MenuBytes) + " B (эталон после S16: + SelectChildren)");
             EqI (LinesOf (menuText ?? "").Length, MenuLines + 1,
-                 "NbtTreeMenuLogic.cs: строк " + Num (MenuLines) + " (эталон после S13)");
+                 "NbtTreeMenuLogic.cs: строк " + Num (MenuLines) + " (эталон после S16: + SelectChildren)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtProbeLog.cs")), ProbeLogBytes,
-                 "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S14; S13-формат не менялся)");
+                 "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S16 `NBTE-JSON` + алфавит `items=` +selectchildren)");
             EqI (LinesOf (logText ?? "").Length, ProbeLogLines + 1,
-                 "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (эталон после добавления формата S14; S13-формат не менялся)");
+                 "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (эталон после добавления формата S16 `NBTE-JSON` + алфавит `items=` +selectchildren)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtEditScript.cs")), ScriptBytes,
                  "NbtEditScript.cs побайтовый размер " + Num (ScriptBytes) + " B (ЗАМОРОЖЕН: вид `menu:` не вводился)");
             EqI (LinesOf (scriptText ?? "").Length, ScriptLines + 1,
@@ -989,9 +1017,9 @@ namespace S13Probe
 
             // ---- (6) ПРОВОДКА S13 в MainActivity.cs ВЫПОЛНЕНА (активные проверки, числа ИЗ ЗАМЕРА) ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S14; проводка S13 сохранена)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S16; проводка S13 сохранена)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S14; проводка S13 сохранена)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S16; проводка S13 сохранена)");
             EqI (CountOccurrences (mainCode, "act_menu"), MainActMenu,
                  "ресурсная подпись `act_menu` в MainActivity.cs РОВНО один раз (кнопка `Menu`)");
             EqI (CountOccurrences (mainCode, "DoMenu ("), MainDoMenu, "DoMenu: определение + обработчик кнопки");
@@ -1028,11 +1056,11 @@ namespace S13Probe
             // ---- (7) strings.xml: подпись `Menu` добавлена, тексты пунктов диалога — ОТСУТСТВУЮТ ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S13)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S16)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S13)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S16)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (было 64 + `act_menu` фазы S13)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (66 прежних + `act_json` фазы S16)");
             EqI (CountOccurrences (strings ?? "", "name=\"act_menu\""), 1, "ключ `act_menu` объявлен РОВНО один раз");
             Match menuRecord = Regex.Match (strings ?? "", "<string\\s+name=\"act_menu\">([^<]*)</string>");
             Check (menuRecord.Success, "запись `act_menu` разобрана из ресурсов");
@@ -1042,7 +1070,8 @@ namespace S13Probe
 
             // тексты пунктов диалога в ресурсах быть НЕ ДОЛЖНЫ (канон живёт в чистом слое,
             // решение координатора S13 п.3): значения ресурсов не совпадают с ними полностью
-            string[] dialogTexts = new string[] { ">Collapse<", ">Expand<", ">Expand Children<", ">Expand Tree<", ">Move Up<", ">Move Down<" };
+            // (список расширен фазой S16 текстом пункта «Select children»)
+            string[] dialogTexts = new string[] { ">Collapse<", ">Expand<", ">Expand Children<", ">Expand Tree<", ">Move Up<", ">Move Down<", ">Select children<" };
 
             foreach (string dialogText in dialogTexts)
                 EqI (CountOccurrences (strings ?? "", dialogText), 0,
