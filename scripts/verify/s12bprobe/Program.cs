@@ -65,10 +65,10 @@ namespace S12BProbe
 
         // ---- эталоны исходников ПОСЛЕ правок подфазы S12b-1 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `NbtProbeLog.cs` правился
-        //      фазами S13/S14/S15/S16 (форматы `NBTE-MENU`/`NBTE-STATE`/`NBTE-UNDO`/`NBTE-JSON`
-        //      + алфавит `items=` +selectchildren) — эталон переснят ПОСЛЕ правки S16 ----
-        private const int ProbeLogLines = 1024;
-        private const long ProbeLogBytes = 91834L;
+        //      фазами S13/S14/S15/S16/S17 (форматы `NBTE-MENU`/`NBTE-STATE`/`NBTE-UNDO`/`NBTE-JSON`
+        //      + алфавит `items=` +selectchildren+selectall) — эталон переснят ПОСЛЕ правки S17 ----
+        private const int ProbeLogLines = 1030;
+        private const long ProbeLogBytes = 92559L;
         private const int ScriptLines = 756;
         private const long ScriptBytes = 47833L;
         private const int ClearLines = 397;
@@ -83,10 +83,10 @@ namespace S12BProbe
         private const int ClearCommentDecor = 35;   // пустые `//` и разделители `// =====`
         private const int ClearCommentQuote = 9;    // цитаты кода модели и идентификаторы
 
-        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S16 (JSON-экспорт +
-        //      «Select children»; проводки S12b-2/S13/S14/S15 сохранены; значения ИЗМЕРЕНЫ) ----
-        private const int MainActivityLines = 6762;
-        private const long MainActivityBytes = 423744L;
+        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S17 («Select all»; проводки
+        //      S12b-2/S13/S14/S15/S16 сохранены; значения ИЗМЕРЕНЫ; strings.xml S17 НЕ трогал) ----
+        private const int MainActivityLines = 6859;
+        private const long MainActivityBytes = 431298L;
         private const int StringsLines = 166;
         private const long StringsBytes = 12809L;
 

@@ -73,17 +73,17 @@ namespace S16Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S16 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `MainActivity.cs`,
-        //      `NbtProbeLog.cs`, `NbtTreeMenuLogic.cs`, `strings.xml` правились фазой S16
-        //      (проводка JSON-экспорта + формат `NBTE-JSON` + пункт «Select children»);
-        //      `NbtJsonLogic.cs` — НОВЫЙ чистый слой фазы S16 ----
-        private const int MainActivityLines = 6762;
-        private const long MainActivityBytes = 423744L;
-        private const int ProbeLogLines = 1024;
-        private const long ProbeLogBytes = 91834L;
-        private const int MenuLines = 247;
-        private const long MenuBytes = 16019L;
+        //      `NbtProbeLog.cs`, `NbtTreeMenuLogic.cs` правились фазой S17 (пункт «Select all»
+        //      + collector + алфавит `items=`); `strings.xml` S17 НЕ менялся (эталон S16);
+        //      `NbtJsonLogic.cs` — чистый слой фазы S16 (не менялся) ----
+        private const int MainActivityLines = 6859;
+        private const long MainActivityBytes = 431298L;
+        private const int ProbeLogLines = 1030;
+        private const long ProbeLogBytes = 92559L;
+        private const int MenuLines = 275;
+        private const long MenuBytes = 18827L;
         private const int JsonLogicLines = 299;
         private const long JsonLogicBytes = 17106L;
         private const int StringsLines = 166;
@@ -105,9 +105,9 @@ namespace S16Probe
         private const int MainJsonLogicRefs = 4;        // NoneError + IoError + ExportPathOf + SerializeDocument
         private const int MainSelectChildrenCore = 2;   // определение + вызов из диалога меню
         private const int MainSelectChildrenCase = 1;   // case MenuItem.SelectChildren
-        private const int MainSelectAddKind = 3;        // было 2 (IsBatchKind + SelectCore) + вызов в SelectChildrenCore
-        private const int MainSelectCoreCalls = 3;      // определение + диспетчер + SelectChildrenCore
-        private const int MainLayerRefs = 17;           // было 16 (S13) + case SelectChildren
+        private const int MainSelectAddKind = 4;        // было 3 (S16) + вызов в SelectAllCore
+        private const int MainSelectCoreCalls = 4;      // было 3 (S16) + вызов в SelectAllCore
+        private const int MainLayerRefs = 18;           // было 17 (S16) + case SelectAll
         private const int MainWriteAllBytes = 1;        // File.WriteAllBytes в JsonExportCore
         private const int MainExportPathOf = 1;         // NbtJsonLogic.ExportPathOf
         private const int MainSerializeDocument = 1;    // NbtJsonLogic.SerializeDocument
@@ -1077,19 +1077,19 @@ namespace S16Probe
                 string refusal;
 
                 // (А) корень файла, СВЁРНУТ: дети есть → expand-блок + SelectChildren ПОСЛЕ
-                EqS (MenuTokens (doc, out refusal), "expand,selectchildren",
-                     "корень level.dat (свёрнут): [expand, selectchildren]");
+                EqS (MenuTokens (doc, out refusal), "expand,selectchildren,selectall",
+                     "корень level.dat (свёрнут): [expand, selectchildren, selectall]");
                 EqS (refusal, null, "корень level.dat: отказа нет");
 
                 // (Б) Data (compound, свёрнут) → [expand, selectchildren]
                 DataNode data = Walk (doc, "Data");
-                EqS (MenuTokens (data, out refusal), "expand,selectchildren",
-                     "Data (compound, свёрнут): [expand, selectchildren]");
+                EqS (MenuTokens (data, out refusal), "expand,selectchildren,selectall",
+                     "Data (compound, свёрнут): [expand, selectchildren, selectall]");
 
                 // (В) Player (compound, свёрнут) → [expand, selectchildren]
                 DataNode player = Walk (doc, "Data", "Player");
-                EqS (MenuTokens (player, out refusal), "expand,selectchildren",
-                     "Player (compound, свёрнут): [expand, selectchildren]");
+                EqS (MenuTokens (player, out refusal), "expand,selectchildren,selectall",
+                     "Player (compound, свёрнут): [expand, selectchildren, selectall]");
 
                 // (Г) Pos (TAG_List, свёрнут, дети есть; сам НЕ reorderable — родитель compound,
                 //     замер s13probe `!CanReoderNode`): [expand, selectchildren]. УТОЧНЕНИЕ
@@ -1097,8 +1097,8 @@ namespace S16Probe
                 //     моделью НЕ подтверждается (move-блок у Pos отсутствует).
                 DataNode pos = Walk (doc, "Data", "Player", "Pos");
                 Check (!pos.CanReoderNode, "Pos сам не reorderable (родитель — compound; замер s13probe)");
-                EqS (MenuTokens (pos, out refusal), "expand,selectchildren",
-                     "Pos (TAG_List, свёрнут, НЕ reorderable): [expand, selectchildren]");
+                EqS (MenuTokens (pos, out refusal), "expand,selectchildren,selectall",
+                     "Pos (TAG_List, свёрнут, НЕ reorderable): [expand, selectchildren, selectall]");
 
                 // (Д) листовой скаляр Difficulty: детей нет → ПУСТОЕ меню = отказ (не меняется)
                 DataNode diff = Walk (doc, "Data", "Difficulty");
@@ -1114,18 +1114,18 @@ namespace S16Probe
 
                 // (Ж) корень ПОСЛЕ Expand → expand-блок + SelectChildren
                 doc.Expand ();
-                EqS (MenuTokens (doc, out refusal), "collapse,expandchildren,expandtree,selectchildren",
-                     "корень level.dat (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
+                EqS (MenuTokens (doc, out refusal), "collapse,expandchildren,expandtree,selectchildren,selectall",
+                     "корень level.dat (раскрыт): [collapse, expandchildren, expandtree, selectchildren, selectall]");
 
                 // (И) Data ПОСЛЕ Expand
                 data.Expand ();
-                EqS (MenuTokens (data, out refusal), "collapse,expandchildren,expandtree,selectchildren",
-                     "Data (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
+                EqS (MenuTokens (data, out refusal), "collapse,expandchildren,expandtree,selectchildren,selectall",
+                     "Data (раскрыт): [collapse, expandchildren, expandtree, selectchildren, selectall]");
 
                 // (К) Pos ПОСЛЕ Expand
                 pos.Expand ();
-                EqS (MenuTokens (pos, out refusal), "collapse,expandchildren,expandtree,selectchildren",
-                     "Pos (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
+                EqS (MenuTokens (pos, out refusal), "collapse,expandchildren,expandtree,selectchildren,selectall",
+                     "Pos (раскрыт): [collapse, expandchildren, expandtree, selectchildren, selectall]");
 
                 // (Л) ребёнок Pos (TAG_Double, лист, reorderable — родитель TAG_List): детей нет
                 //     → SelectChildren НЕ включается: [moveup, movedown] (как до S16)
@@ -1143,26 +1143,26 @@ namespace S16Probe
                 string refusal;
 
                 // (М) корень region, свёрнут → [expand, selectchildren]
-                EqS (MenuTokens (reg, out refusal), "expand,selectchildren",
-                     "корень region (свёрнут): [expand, selectchildren]");
+                EqS (MenuTokens (reg, out refusal), "expand,selectchildren,selectall",
+                     "корень region (свёрнут): [expand, selectchildren, selectall]");
 
                 // (Н) чанок 0.3 (свёрнут) → [expand, selectchildren]
                 DataNode chunk = Walk (reg, "0.3");
                 Check (chunk != null, "чанок 0.3 найден под корнем region");
 
                 if (chunk != null) {
-                    EqS (MenuTokens (chunk, out refusal), "expand,selectchildren",
-                         "чанок 0.3 (свёрнут): [expand, selectchildren]");
+                    EqS (MenuTokens (chunk, out refusal), "expand,selectchildren,selectall",
+                         "чанок 0.3 (свёрнут): [expand, selectchildren, selectall]");
 
                     // (О) чанок ПОСЛЕ Expand
                     chunk.Expand ();
-                    EqS (MenuTokens (chunk, out refusal), "collapse,expandchildren,expandtree,selectchildren",
-                         "чанок 0.3 (раскрыт): [collapse, expandchildren, expandtree, selectchildren]");
+                    EqS (MenuTokens (chunk, out refusal), "collapse,expandchildren,expandtree,selectchildren,selectall",
+                         "чанок 0.3 (раскрыт): [collapse, expandchildren, expandtree, selectchildren, selectall]");
 
                     // (П) Level (compound под чанком, свёрнут) → [expand, selectchildren]
                     DataNode level = Walk (chunk, "Level");
-                    EqS (MenuTokens (level, out refusal), "expand,selectchildren",
-                         "Level (compound, свёрнут): [expand, selectchildren]");
+                    EqS (MenuTokens (level, out refusal), "expand,selectchildren,selectall",
+                         "Level (compound, свёрнут): [expand, selectchildren, selectall]");
 
                     // (Р) листовой скаляр V → отказ (не меняется)
                     DataNode v = Walk (chunk, "Level", "V");
@@ -1181,8 +1181,8 @@ namespace S16Probe
                         Check (section0 != null, "первый ребёнок списка Sections найден");
 
                         if (section0 != null) {
-                            EqS (MenuTokens (section0, out refusal), "expand,moveup,movedown,selectchildren",
-                                 "ребёнок Sections (compound, свёрнут, reorderable, С детьми): [expand, moveup, movedown, selectchildren]");
+                            EqS (MenuTokens (section0, out refusal), "expand,moveup,movedown,selectchildren,selectall",
+                                 "ребёнок Sections (compound, свёрнут, reorderable, С детьми): [expand, moveup, movedown, selectchildren, selectall]");
                             EqS (refusal, null, "ребёнок Sections: отказа нет");
                         }
                     }
@@ -1191,8 +1191,8 @@ namespace S16Probe
 
             // ---- канон enum/Token/ItemText/MenuItemsText (7 членов) ----
             string[] names = Enum.GetNames (typeof (NbtTreeMenuLogic.MenuItem));
-            EqI (names.Length, 7, "enum MenuItem: ровно СЕМЬ членов (добавлен SelectChildren — S16)");
-            string[] expectedOrder = new string[] { "Collapse", "ExpandChildren", "ExpandTree", "Expand", "MoveUp", "MoveDown", "SelectChildren" };
+            EqI (names.Length, 8, "enum MenuItem: ровно ВОСЕМЬ членов (S16: + SelectChildren, S17: + SelectAll)");
+            string[] expectedOrder = new string[] { "Collapse", "ExpandChildren", "ExpandTree", "Expand", "MoveUp", "MoveDown", "SelectChildren", "SelectAll" };
 
             for (int i = 0; i < expectedOrder.Length; i++)
                 EqS (names[i], expectedOrder[i], "порядок членов enum MenuItem #" + Num (i));
@@ -1213,8 +1213,8 @@ namespace S16Probe
             foreach (NbtTreeMenuLogic.MenuItem item in Enum.GetValues (typeof (NbtTreeMenuLogic.MenuItem)))
                 all.Add (item);
 
-            EqS (NbtTreeMenuLogic.MenuItemsText (all), "collapse,expandchildren,expandtree,expand,moveup,movedown,selectchildren",
-                 "MenuItemsText (все СЕМЬ): токены через запятую в порядке списка");
+            EqS (NbtTreeMenuLogic.MenuItemsText (all), "collapse,expandchildren,expandtree,expand,moveup,movedown,selectchildren,selectall",
+                 "MenuItemsText (все ВОСЕМЬ): токены через запятую в порядке списка");
             EqS (NbtTreeMenuLogic.MenuItemsText (new List<NbtTreeMenuLogic.MenuItem> ()), "-",
                  "MenuItemsText (пустой список): `-`");
 

@@ -3721,6 +3721,13 @@ namespace NBTExplorer.Android
         // `SelectChildrenCore` (на каждого ребёнка строка `NBTE-SELECT … action=add …` + одна
         // пересборка `NBTE-TREE`). Скриптовый вид `nbte-act` для операции НЕ вводился (whitelist
         // `NbtEditScript.AllKinds` = 30 не менялся).
+        //
+        // ФАЗА S17: в меню добавлен пункт `Select all` (`NbtTreeMenuLogic.MenuItem.SelectAll`,
+        // токен `selectall`) — выбрать ВСЕХ ПОТОМКОВ узла (рекурсивно, DFS в порядке модели, БЕЗ
+        // самого узла; десктопного канона нет — Android-дополнение); исполнение —
+        // `SelectAllCore` (collector `NbtBatchLogic.CollectDescendantPaths` + на каждый путь тот
+        // же core, что у скриптового `selectadd:` + одна пересборка `NBTE-TREE`). Скриптовый вид
+        // `nbte-act` для операции НЕ вводился (whitelist `AllKinds` = 30 не менялся).
 
         // NBTE-MENU <nodePath> items=<tok,tok,…|->
         //
@@ -3779,11 +3786,13 @@ namespace NBTExplorer.Android
         // `ToggleTreeNodeCore` (NBTE-EXPAND/NBTE-COLLAPSE), Expand Children → `ExpandChildrenCore`,
         // Expand Tree → `ExpandTreeCore`, Move Up/Move Down → `MoveNodeCore`
         // (`NbtMoveLogic.OffsetUp`/`OffsetDown`), Select children (фаза S16) → `SelectChildrenCore`
-        // (на каждого ребёнка строка `NBTE-SELECT … action=add …` + одна пересборка `NBTE-TREE`).
+        // (на каждого ребёнка строка `NBTE-SELECT … action=add …` + одна пересборка `NBTE-TREE`),
+        // Select all (фаза S17) → `SelectAllCore` (на каждого ПОТОМКА строка
+        // `NBTE-SELECT … action=add …` + одна пересборка `NBTE-TREE`).
         // Каждое действие даёт ровно одну строку своего формата и ровно одну пересборку
-        // `NBTE-TREE` при успехе (у `Select children` строк выбора РОВНО ПО ЧИСЛУ ДЕТЕЙ — политика
-        // печатей канона `SelectCore`); выбор пункта НЕ печатает никаких отдельных строк (строка
-        // показа `NBTE-MENU` напечатана ДО диалога в `MenuCore`).
+        // `NBTE-TREE` при успехе (у `Select children`/`Select all` строк выбора РОВНО ПО ЧИСЛУ
+        // узлов — политика печатей канона `SelectCore`); выбор пункта НЕ печатает никаких
+        // отдельных строк (строка показа `NBTE-MENU` напечатана ДО диалога в `MenuCore`).
         private void ShowNodeMenuDialog (DataNode node, List<NbtTreeMenuLogic.MenuItem> items)
         {
             if (node == null || items == null || items.Count == 0)
@@ -3830,8 +3839,15 @@ namespace NBTExplorer.Android
                             // …`), затем одна пересборка `NBTE-TREE` (см. `SelectChildrenCore` ниже)
                             return SelectChildrenCore (target);
 
+                        case NbtTreeMenuLogic.MenuItem.SelectAll:
+                            // ФАЗА S17: выбрать ВСЕХ ПОТОМКОВ узла (рекурсивно, DFS в порядке
+                            // модели, БЕЗ самого узла) — на каждый собранный путь тот же core, что
+                            // у скриптового `selectadd:` (строка `NBTE-SELECT … action=add …`),
+                            // затем одна пересборка `NBTE-TREE` (см. `SelectAllCore` ниже)
+                            return SelectAllCore (target);
+
                         default:
-                            // недостижимо: канон слоя покрывает все семь пунктов
+                            // недостижимо: канон слоя покрывает все восемь пунктов
                             ActionOutcome unknown = new ActionOutcome ();
                             unknown.Rebuild = false;
                             unknown.Failed = true;
@@ -4015,6 +4031,87 @@ namespace NBTExplorer.Android
             // РОВНО ОДНА пересборка на всю операцию (не по строке на ребёнка).
             outcome.Rebuild = true;
             outcome.Note = "selected children: " + NodePathOf (node) + " (" + node.Nodes.Count + ")";
+
+            return outcome;
+        }
+
+        // ФАЗА S17: пункт `Select all` контекстного меню — выбрать ВСЕХ ПОТОМКОВ узла (ВСЕХ
+        // детей рекурсивно, DFS в порядке модели, БЕЗ самого узла; Android-extra: десктопного
+        // канона «select all» для дерева нет — единственный SelectAll на десктопе — вендорский
+        // `Be.Windows.Forms.HexBox`, на Android уже реализован кнопкой `selall`). Парная
+        // семантика с `Select children` (S16): прямые потомки против всех потомков.
+        // Рабочий поток: у свёрнутого узла потомки ещё не прочитаны (пункт включается тем же
+        // гейтом детей, что у `SelectChildren` — `NbtTreeMenuLogic.BuildMenu`), поэтому
+        // `Expand ()` узла и collector `NbtBatchLogic.CollectDescendantPaths` (ленивое чтение
+        // на каждом ребёнке) — в рабочем потоке; та же дисциплина, что у `SelectChildrenCore`.
+        //
+        // На КАЖДЫЙ собранный путь — ТЕМ ЖЕ core, что у скриптового `selectadd:` (`SelectCore`
+        // с видом `selectadd` по пути): политика печатей канона `SelectCore` даёт РОВНО ОДНУ
+        // строку `NBTE-SELECT … action=add …` на узел (`Applied` — путь добавлен, `NoChange` —
+        // уже был в наборе и первичен; обе честные, обе печатаются), живой набор `_selection` и
+        // первичный узел `_selected` продвигаются добавлениями. Затем `Rebuild = true` —
+        // РОВНО ОДНА пересборка `NBTE-TREE` на всю операцию (подсветка всех выбранных строк
+        // ставится в `RebuildTree` → `SyncSelectionChrome`).
+        //
+        // При нуле потомков ветка НЕДОСТИЖИМА в продукции (пункт меню не включается —
+        // `NbtTreeMenuLogic.BuildMenu`), но защита на месте (спека S17, часть A п.3): отказ
+        // БЕЗ строк состояний, модель не тронута. Скриптового вида `nbte-act` для этой
+        // операции НЕТ (whitelist `NbtEditScript.AllKinds` = 30 не менялся — меню только
+        // интерактив, как у `selectchildren`).
+        private ActionOutcome SelectAllCore (DataNode node)
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+
+            if (node == null) {
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "select all refused: node required";
+                return outcome;
+            }
+
+            // Ленивое чтение (рабочий поток): у свёрнутого узла потомки могли ещё не быть
+            // прочитаны; collector раскрывает каждого ребёнка сам, исключение ленивого чтения
+            // на битом поддереве диагностируется одной `NBTE-FAIL` и прерывает операцию.
+            List<string> paths = new List<string> ();
+
+            try {
+                node.Expand ();
+                NbtBatchLogic.CollectDescendantPaths (node, paths);
+            } catch (Exception e) {
+                NbtProbeLog.Failure (node.NodePath, e.GetType ().Name + ": " + e.Message);
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "select all failed: " + NodePathOf (node);
+                return outcome;
+            }
+
+            // Защита на месте: ноль потомков — ветка недостижима (пункт не включается), но есть.
+            if (paths.Count == 0) {
+                outcome.Rebuild = false;
+                outcome.Failed = true;
+                outcome.Note = "select all refused: the node has no descendants";
+                return outcome;
+            }
+
+            // Тот же core, что у скриптового `selectadd:` — `SelectCore`. Снимок скоупа строится
+            // из документа (дисциплина `SelectChildrenCore`: снимок делает вызывающий, рабочий
+            // поток живёт со своим снимком).
+            ScriptScope scope = new ScriptScope ();
+            scope.DocRoot = DocumentNode ();
+            scope.DocPath = (_document != null && !string.IsNullOrEmpty (_document.FilePath))
+                ? _document.FilePath
+                : NodePathOf (scope.DocRoot);
+
+            for (int i = 0; i < paths.Count; i++) {
+                // На каждый путь — `SelectCore`: РОВНО ОДНА `NBTE-SELECT … action=add …` (политика
+                // `Applied`/`NoChange` канона); отказы (теоретически невозможные сразу после
+                // перечисления) диагностирует сам core.
+                SelectCore (scope, "selectadd", paths[i]);
+            }
+
+            // РОВНО ОДНА пересборка на всю операцию (не по строке на узел).
+            outcome.Rebuild = true;
+            outcome.Note = "select all: " + NodePathOf (node) + " (" + paths.Count + " nodes)";
 
             return outcome;
         }

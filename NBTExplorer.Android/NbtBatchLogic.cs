@@ -701,6 +701,43 @@ namespace NBTExplorer.Android
             return ((deleted + elided) >= requested) ? "ok" : "partial";
         }
 
+        // ============================================================
+        //  ФАЗА S17: collector всех потомков узла (для пункта меню «Select all»)
+        // ============================================================
+        //
+        // Collector НЕ мутирует набор выбора — только собирает канонические пути `NodePath`
+        // всех ПОТОМКОВ узла (ВСЕХ, рекурсивно, в порядке DFS pre-order в порядке модели),
+        // БЕЗ самого узла. Парная семантика с `SelectChildren` (S16): прямые потомки против
+        // всех потомков; набор выбора продвигает вызывающий код (`MainActivity.SelectAllCore`
+        // — на каждый собранный путь тот же core, что у скриптового `selectadd:`).
+        //
+        // Ленивое чтение: у свёрнутого ребёнка дети могли ещё не быть прочитаны, поэтому на
+        // каждом ребёнке вызывается `Expand ()` (тот же приём, что у `SelectChildrenCore` в
+        // `MainActivity`; исключение ленивого чтения на битом поддереве диагностирует
+        // вызывающий код — здесь печати нет вовсе, правило файла).
+        //
+        // Возвращает число ДОБАВЛЕННЫХ путей; сам узел в список НЕ включается.
+        public static int CollectDescendantPaths (DataNode node, List<string> paths)
+        {
+            if (node == null || paths == null)
+                return 0;
+
+            int added = 0;
+
+            foreach (DataNode child in node.Nodes) {
+                // Ленивое чтение ребёнка (рабочий поток вызывающего кода).
+                child.Expand ();
+
+                paths.Add (child.NodePath);
+                added++;
+
+                // Рекурсия в детей ребёнка: DFS pre-order (ребёнок раньше своих потомков).
+                added += CollectDescendantPaths (child, paths);
+            }
+
+            return added;
+        }
+
         // ---- служебные мелочи ----
 
         // Ссылочное «в списке» — ровно как `nodes.Contains (parent)` у десктопа (:1105): `Contains`

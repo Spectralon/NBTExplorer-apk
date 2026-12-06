@@ -57,12 +57,11 @@ namespace S12Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S16 (JSON-экспорт: кнопка `JSON`
-        //      второго ряда, ActionState.CanJson, DoJson/JsonExportCore; пункт меню «Select
-        //      children» и SelectChildrenCore; прежние проводки S12a/S12b/S13/S14/S15 сохранены):
+        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S17 (пункт меню «Select all» и
+        //      SelectAllCore; прежние проводки S12a/S12b/S13/S14/S15/S16 сохранены):
         //      побайтовая сверка не даёт незаметным дополнительным правкам пройти мимо зонда ----
-        private const int MainActivityLines = 6762;
-        private const long MainActivityBytes = 423744L;
+        private const int MainActivityLines = 6859;
+        private const long MainActivityBytes = 431298L;
 
         // ============================================================
         //  мини-раннер

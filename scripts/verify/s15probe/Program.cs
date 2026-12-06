@@ -72,20 +72,19 @@ namespace S15Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S16 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6762;
-        private const long MainActivityBytes = 423744L;
+        private const int MainActivityLines = 6859;
+        private const long MainActivityBytes = 431298L;
 
-        // NbtUndoLogic.cs — чистый слой фазы S15 (в S16 НЕ менялся).
+        // NbtUndoLogic.cs — чистый слой фазы S15 (в S16/S17 НЕ менялся).
         private const int UndoLogicLines = 207;
         private const long UndoLogicBytes = 13432L;
 
-        // NbtProbeLog.cs — эталон ПОСЛЕ добавления формата S16 `NBTE-JSON` (JsonPattern/JsonRx/Json
-        // + алфавит `MenuPattern`/`MenuRx` +selectchildren); формат S15 (UndoPattern/UndoRx/Undo)
-        // не тронут.
-        private const int ProbeLogLines = 1024;
-        private const long ProbeLogBytes = 91834L;
+        // NbtProbeLog.cs — эталон ПОСЛЕ алфавита `MenuPattern`/`MenuRx` +selectall фазы S17
+        // (формат S16 `NBTE-JSON` и формат S15 UndoPattern/UndoRx/Undo не тронуты).
+        private const int ProbeLogLines = 1030;
+        private const long ProbeLogBytes = 92559L;
 
         // strings.xml — эталон ПОСЛЕ добавления подписи `act_json` фазы S16 (67 записей).
         private const int StringsLines = 166;

@@ -1,0 +1,96 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S17 (вне solution; в сборку продукта не входит): пункт меню «Select all»
+    (ЧИСТЫЙ слой `NBTExplorer.Android\NbtTreeMenuLogic.cs` — `MenuItem.SelectAll`, токен
+    `selectall`, алфавит `MenuPattern`/`MenuRx`) + collector всех потомков узла
+    (`NBTExplorer.Android\NbtBatchLogic.cs` — `CollectDescendantPaths`) + ДИСЦИПЛИНА проводки
+    в `MainActivity.cs` / `strings.xml`.
+
+    S17 — Android-дополнение того же семейства, что `Confirm Delete` (S11b) и `Select children`
+    (S16): десктопного канона «select all» для дерева НЕТ (единственный SelectAll на десктопе —
+    вендорский `Be.Windows.Forms.HexBox`, на Android уже реализован кнопкой `selall`).
+    Определения (канон слоя):
+      • `Select all` = ВСЕ ПОТОМКИ узла (рекурсивно, DFS pre-order в порядке модели), БЕЗ самого
+        узла; парная семантика: `Select children` = прямые потомки, `Select all` = все потомки;
+      • включение — тот же гейт, что у `SelectChildren` (у узла есть дети
+        `HasUnexpandedChildren || Nodes.Count > 0`); порядок в меню: expand-блок, move-блок,
+        `SelectChildren`, `SelectAll` (от узкого к широкому);
+      • скриптовый вид `nbte-act` НЕ вводится (как `selectchildren`): `AllKinds` остаётся 30,
+        `NbtEditScript.cs` не трогается; `strings.xml` не меняется (тексты пунктов — литералы
+        чистого слоя, как S13/S16).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не
+    копии алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs  — слой S13 + пункт S17 SelectAll
+                                                         (enum 8 членов, Token/ItemText/BuildMenu);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs     — слой S11b/S12a + collector S17
+                                                         CollectDescendantPaths (чистый, без
+                                                         логгера и без Android-зависимостей);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs       — расширенный алфавит `MenuPattern`/
+                                                         `MenuRx` (+selectall); НОВЫХ форматов
+                                                         строк S17 не добавляла — прежние
+                                                         форматы сверяются эталонными печатателями;
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs     — whitelist `nbte-act` (AllKinds = 30,
+                                                          вида `selectall` НЕТ);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs      — слой S8 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs   — слой S11a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs      — слой S12a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs     — слой S12b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs — слой S14 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtUndoLogic.cs      — слой S15 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtJsonLogic.cs      — слой S16 (сверка).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники
+    собирает net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs`
+    подставлена заглушка `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe,
+    дубликат не создаётся), поэтому формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) композиция меню ПОСЛЕ S17 на копиях фикстур (свёрнутый/раскрытый
+    Data, reorderable-ребёнок Sections, reorderable-лист без детей, лист — отказ, null — отказ;
+    enum 8 членов, Token/ItemText/MenuItemsText); 2) `CollectDescendantPaths` на фикстуре
+    level.dat (копии): числа потомков Data/Player ИЗМЕРЕННЫ и закреплены, Pos = 3 скаляра,
+    лист = 0, сам узел отсутствует, порядок = DFS pre-order (сверка с НЕЗАВИСИМЫМ ручным
+    обходом на явном стеке), пути каноничны (нет `\n`/`\u001F`), повторный вызов идемпотентен,
+    `Expand` не падает на никогда не раскрытом поддереве, защита null; 3) `MenuRx` принимает
+    составы с `selectall` и отвергает `selectall2`/`selectkid`/регистр/пробелы/лишние поля;
+    прежние форматы NBTE-MENU/CLEAR/MOVE/UNDO/STATE/JSON не меняются (эталонные печататели);
+    4) дисциплина исходников: алфавит `selectchildren|selectall` только в `NbtProbeLog.cs`,
+    чистота `NbtTreeMenuLogic.cs` и collector-а в `NbtBatchLogic.cs`, проводка в `MainActivity.cs`
+    ИЗ ЗАМЕРА, эталоны размеров всех правленых файлов ПОСЛЕ правок, `strings.xml` НЕ менялся
+    (67/166/12 809), `.cs` в каталоге проекта = 20 (новый файл НЕ добавляется);
+    5) эталонные sha256 `NBTModel.dll` (модель не менялась) + csproj без пакетов;
+    6) побайтовая неизменность исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s17work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s17probe</AssemblyName>
+    <RootNamespace>S17Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtUndoLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtJsonLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

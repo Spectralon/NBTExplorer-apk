@@ -59,17 +59,17 @@ namespace S14Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S16 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6762;
-        private const long MainActivityBytes = 423744L;
+        private const int MainActivityLines = 6859;
+        private const long MainActivityBytes = 431298L;
 
         // NbtTreeStateLogic.cs — эталон ПОСЛЕ правки S14b (SectionSep = '\u001E', урок
-        // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15/S16 НЕ менялся.
+        // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15/S16/S17 НЕ менялся.
         private const int StateLines = 175;
         private const long StateBytes = 12440L;
-        private const int ProbeLogLines = 1024;
-        private const long ProbeLogBytes = 91834L;
+        private const int ProbeLogLines = 1030;
+        private const long ProbeLogBytes = 92559L;
 
         // strings.xml в фазе S14 НЕ менялся; S15 добавила `act_undo` (66), S16 — `act_json` (67).
         private const int StringsLines = 166;

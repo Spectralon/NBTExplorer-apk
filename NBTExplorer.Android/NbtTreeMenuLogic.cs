@@ -54,6 +54,19 @@ namespace NBTExplorer.Android
     // `NBTE-SELECT … action=add …`), затем одна пересборка `NBTE-TREE`; вид скриптового
     // `nbte-act` НЕ вводился (whitelist `NbtEditScript.AllKinds` = 30 не менялся).
     //
+    // ФАЗА S17: в меню добавлен пункт `SelectAll` (`Select all`) — Android-дополнение (десктопного
+    // канона «select all» для дерева НЕТ: единственный SelectAll на десктопе — вендорский
+    // `Be.Windows.Forms.HexBox`, на Android уже реализован кнопкой `selall`): выбрать ВСЕХ
+    // ПОТОМКОВ узла (рекурсивно, DFS в порядке модели, БЕЗ самого узла). Парная семантика с
+    // `SelectChildren`: `Select children` = прямые потомки, `Select all` = все потомки.
+    // Включение — тот же гейт, что у `SelectChildren` (у узла ЕСТЬ дети), пункт идёт ПОСЛЕ
+    // `SelectChildren` (порядок: expand-блок, move-блок, SelectChildren, SelectAll — от узкого
+    // к широкому); лист без детей пункт не получает (отказ `no menu items` не меняется).
+    // Исполнение — `MainActivity.SelectAllCore` (рабочий поток): collector
+    // `NbtBatchLogic.CollectDescendantPaths`, затем на каждый собранный путь тот же core, что у
+    // скриптового `selectadd:` (строка `NBTE-SELECT … action=add …`), и одна пересборка
+    // `NBTE-TREE`; вид скриптового `nbte-act` НЕ вводился (whitelist `AllKinds` = 30 не менялся).
+    //
     // ============================================================
     //  Что читает модель (единственный источник фактов; модель НЕ правится)
     // ============================================================
@@ -89,11 +102,11 @@ namespace NBTExplorer.Android
         // ============================================================
         //
         // Порядок объявления = порядок в десктопном меню (сначала ветка раскрытия/сворачивания,
-        // затем перемещение); Android-дополнение фазы S16 (`SelectChildren`) объявлено последним
-        // и входит в меню ПОСЛЕ move-пунктов (порядок: expand-блок, move-блок, SelectChildren —
-        // спека S16, часть B п.1). Токены — для поля `items=` строки `NBTE-MENU` (алфавит
-        // зафиксирован регэкспом `NbtProbeLog.MenuRx`), тексты — для пунктов диалога
-        // `AlertDialog.SetItems`.
+        // затем перемещение); Android-дополнения фаз S16/S17 (`SelectChildren`, `SelectAll`)
+        // объявлены последними и входят в меню ПОСЛЕ move-пунктов (порядок: expand-блок,
+        // move-блок, SelectChildren, SelectAll — спека S16 часть B п.1 + спека S17 часть A п.1).
+        // Токены — для поля `items=` строки `NBTE-MENU` (алфавит зафиксирован регэкспом
+        // `NbtProbeLog.MenuRx`), тексты — для пунктов диалога `AlertDialog.SetItems`.
         public enum MenuItem
         {
             Collapse,
@@ -103,6 +116,7 @@ namespace NBTExplorer.Android
             MoveUp,
             MoveDown,
             SelectChildren,
+            SelectAll,
         }
 
         // Короткий токен пункта для лога (нижний регистр, без пробелов).
@@ -123,6 +137,8 @@ namespace NBTExplorer.Android
                     return "movedown";
                 case MenuItem.SelectChildren:
                     return "selectchildren";
+                case MenuItem.SelectAll:
+                    return "selectall";
                 default:
                     return "-";
             }
@@ -149,6 +165,8 @@ namespace NBTExplorer.Android
                     return "Move Down";
                 case MenuItem.SelectChildren:
                     return "Select children";
+                case MenuItem.SelectAll:
+                    return "Select all";
                 default:
                     return "-";
             }
@@ -156,7 +174,8 @@ namespace NBTExplorer.Android
 
         // ============================================================
         //  Состав меню (десктопный канон `BuildNodeContextMenu` без `Open in Explorer`
-        //  плюс Android-дополнение фазы S16 — `SelectChildren` после move-блока)
+        //  плюс Android-дополнения фаз S16/S17 — `SelectChildren` и `SelectAll`
+        //  после move-блока, от узкого к широкому)
         // ============================================================
         //
         // `refusal` — текст отказа (`NoMenuItemsError`/`NodeRequiredError`) при пустом списке,
@@ -210,6 +229,15 @@ namespace NBTExplorer.Android
             // получает: если пунктов не осталось, отказ `no menu items` не меняется.
             if (hasChildren) {
                 items.Add (MenuItem.SelectChildren);
+
+                // Ветка фазы S17: `Select all` — Android-дополнение (десктопного канона «select
+                // all» для дерева нет): выбрать ВСЕХ ПОТОМКОВ узла (рекурсивно, DFS в порядке
+                // модели, БЕЗ самого узла). Включение — ТОТ ЖЕ гейт, что у `SelectChildren`
+                // (тот же `hasChildren`); пункт добавляется ПОСЛЕ `SelectChildren` (порядок:
+                // expand-блок, move-блок, SelectChildren, SelectAll — от узкого к широкому —
+                // спека S17, часть A п.1). Лист без детей пункт НЕ получает (отказ `no menu
+                // items` не меняется).
+                items.Add (MenuItem.SelectAll);
             }
 
             if (items.Count == 0) {

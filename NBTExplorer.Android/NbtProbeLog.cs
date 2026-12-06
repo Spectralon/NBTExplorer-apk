@@ -78,6 +78,11 @@ namespace NBTExplorer.Android
     // ВСЕХ прямых детей узла; канон — `NbtTreeMenuLogic.Token`); прежние составы и
     // регэксп-поведение для них не изменились.
     //
+    // Расширение фазы S17 (НЕ ломает формат): к алфавиту пунктов той же строки добавлен токен
+    // `selectall` (пункт меню «Select all» — выбор ВСЕХ ПОТОМКОВ узла, рекурсивно, без самого
+    // узла; канон — `NbtTreeMenuLogic.Token`); прежние составы и регэксп-поведение для них не
+    // изменились. НОВЫХ форматов строк фаза S17 НЕ добавляла.
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -572,23 +577,24 @@ namespace NBTExplorer.Android
         //          например `/level.dat/Data/Player`). Санитайз обычный (пробел → `_`,
         //          перевод строки → `¶`), пустое/null → `-`;
         //     `items=` — состав меню: токены пунктов через запятую в порядке списка; алфавит
-        //          СТРОГО `collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren`
+        //          СТРОГО `collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren|selectall`
         //          (канон — `NbtTreeMenuLogic.Token`, тот же алфавит, что в регэксп; токен
-        //          `selectchildren` добавлен фазой S16 — пункт «Select children»); `-` — списка нет
+        //          `selectchildren` добавлен фазой S16 — пункт «Select children», токен
+        //          `selectall` добавлен фазой S17 — пункт «Select all»); `-` — списка нет
         //          (печататель такое значение поддерживает, но в продукции всегда печатается
         //          непустой состав: пустой отказывается ДО печати строки). Строгий алфавит
         //          отвергает пункты ЧУЖИХ доменов (например `clear` из S9 или `add` из S11b) и
         //          битые списки (`collapse,`, `,expand`, дубли полей). Строка НЕ является строкой
         //          изменения дерева: дерево перестраивают ТОЛЬКО действия пунктов меню (каждое
         //          даёт ровно одну `NBTE-TREE`), само меню модель не меняет.
-        //     ^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren)(,(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren))*)$
+        //     ^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren|selectall)(,(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren|selectall))*)$
         //
         // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в настоящем
         // файле; в `MainActivity.cs` / `NbtTreeMenuLogic.cs` — только вызовы печатателя и тексты
         // пунктов (проверяет зонд `scripts\verify\s13probe`).
 
         // Эталонный шаблон строки показа меню (тот же текст, что в комментарии выше).
-        public const string MenuPattern = @"^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren)(,(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren))*)$";
+        public const string MenuPattern = @"^NBTE-MENU (\S+) items=(-|(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren|selectall)(,(collapse|expandchildren|expandtree|expand|moveup|movedown|selectchildren|selectall))*)$";
 
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex MenuRx = new Regex (MenuPattern, RegexOptions.CultureInvariant);
