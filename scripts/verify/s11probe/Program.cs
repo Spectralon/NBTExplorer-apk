@@ -1214,9 +1214,10 @@ namespace S11Probe
             string stringsText = File.ReadAllText (stringsPath);
 
             // ---- (1) литерал новой строки формата живёт ТОЛЬКО в NbtProbeLog.cs ----
-            EqI (CountOccurrences (logText, "NBTE-CONFIRM"), 5,
-                 "в NbtProbeLog.cs литерал формата встречается пять раз: шапка форматов (1) + блок S11a: строка "
-                 + "формата и пример разбора (2) + печатающий код (1) + константа ConfirmPattern (1)");
+            EqI (CountOccurrences (logText, "NBTE-CONFIRM"), 6,
+                 "в NbtProbeLog.cs литерал формата встречается шесть раз: шапка форматов (1) + блок S11a: строка "
+                 + "формата и пример разбора (2) + печатающий код (1) + константа ConfirmPattern (1) + комментарий S14 (1: "
+                 + "отсылка к тому же полю <docPath> в блоке формата NBTE-STATE — строка S11a не задета)");
             string logCode = StripComments (logText);
             EqI (CountOccurrences (logCode, "NBTE-CONFIRM"), 2,
                  "в КОДЕ NbtProbeLog.cs литерал встречается дважды: строка печатателя и константа ConfirmPattern (и больше нигде)");

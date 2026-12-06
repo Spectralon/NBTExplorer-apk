@@ -57,6 +57,12 @@ namespace NBTExplorer.Android
     // и эталонный регэксп — ниже, в блоке «фаза S13»:
     //   NBTE-MENU <nodePath> items=<tok,tok,…|->
     //
+    // Новая строка фазы S14 (сохранение состояния дерева между запусками: раскрытые узлы, набор
+    // выбора и primary открытого документа — Android-extra, десктопного аналога нет) — добавлена
+    // БЕЗ изменения перечисленных выше форматов; её печататель и эталонный регэксп — ниже, в
+    // блоке «фаза S14»:
+    //   NBTE-STATE <docPath> action=<save|restore> expanded=<N> selected=<N> result=ok|fail[ error=<токен>]
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -571,6 +577,42 @@ namespace NBTExplorer.Android
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex MenuRx = new Regex (MenuPattern, RegexOptions.CultureInvariant);
 
+        // ----- фаза S14: сохранение состояния дерева между запусками -----
+        //
+        //   NBTE-STATE <docPath> action=<save|restore> expanded=<N> selected=<N> result=ok|fail[ error=<токен>]
+        //       РОВНО ОДНА строка на КАЖДОЕ сохранение состояния дерева (момент `OnPause`
+        //       активности и сохранение перед сменой документа в `OpenDocument`) и на КАЖДОЕ
+        //       восстановление после успешного `OpenDocument`. Android-extra: десктопного
+        //       аналога нет; хранилище — фреймворковые `SharedPreferences` (prefs-файл
+        //       `nbte_tree_state`, ключ = путь документа), канон записи — `NbtTreeStateLogic`.
+        //       Позиция прокрутки НЕ сохраняется (осознанная девиация спеки S14).
+        //   поля:
+        //     `<docPath>` — АБСОЛЮТНЫЙ ПУТЬ ФАЙЛА документа (тот же, что у `NBTE-TREE`/
+        //          `NBTE-SAVE`/`NBTE-CONFIRM`), одновременно КЛЮЧ prefs-записи. Санитайз
+        //          обычный (пробел → `_`, перевод строки → `¶`), пустое/null → `-`;
+        //     `action=` — `save` (состояние сохранено: `OnPause` или смена документа) либо
+        //          `restore` (состояние восстановлено после открытия документа);
+        //     `expanded=`/`selected=` — числа путей состояния. Для `save` — сколько путей
+        //          СОБРАНО (раскрытые узлы в порядке обхода + пути набора выбора); для
+        //          `restore` — сколько путей ПРИМЕНЕНО (пути, которые не разыменовываются,
+        //          пропускаются молча — спека S14 решение 2); при `result=fail` — 0;
+        //     `result=` — `ok` либо `fail`. `fail` — ТОЛЬКО внутренний сбой чтения/записи
+        //          prefs (`error=io`, токен `NbtTreeStateLogic.IoError`) либо разбор
+        //          ПОВРЕЖДЁННОЙ записи (`error=corrupt`, токен `NbtTreeStateLogic.CorruptError`:
+        //          состояние при этом НЕ восстанавливается, запись НЕ удаляется — повреждение
+        //          видно в логе; спека S14 решение 3).
+        //     ^NBTE-STATE (\S+) action=(save|restore) expanded=(\d+) selected=(\d+) result=(ok|fail)(?: error=([a-z]+))?$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в
+        // настоящем файле; в `MainActivity.cs` — только вызовы печатателя (проверяет зонд
+        // `scripts\verify\s14probe`).
+
+        // Эталонный шаблон строки состояния (тот же текст, что в комментарии выше).
+        public const string StatePattern = @"^NBTE-STATE (\S+) action=(save|restore) expanded=(\d+) selected=(\d+) result=(ok|fail)(?: error=([a-z]+))?$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
+        public static readonly Regex StateRx = new Regex (StatePattern, RegexOptions.CultureInvariant);
+
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
         public const string ReplOpDel = "del";
@@ -795,6 +837,30 @@ namespace NBTExplorer.Android
         {
             Info ("NBTE-MENU " + Safe (Fallback (nodePath, "-"))
                   + " items=" + Safe (Fallback (items, "-")));
+        }
+
+        // ----- фаза S14: печататель строки состояния дерева (формат — см. блок «фаза S14» выше) ----
+        //
+        // РОВНО ОДНА строка на КАЖДОЕ сохранение (момент `OnPause` и сохранение перед сменой
+        // документа) и на КАЖДОЕ восстановление после успешного `OpenDocument`; печатается из
+        // ОДНОЙ точки на каждое действие, поэтому «одна строка на действие» обеспечивается
+        // структурой кода. `docPath` — путь документа (он же ключ prefs-записи); `action` —
+        // `save`/`restore`; `expanded`/`selected` — числа путей состояния (для `save` — собрано,
+        // для `restore` — применено; при отказе 0); `error` — токен только при `fail`
+        // (`NbtTreeStateLogic.CorruptError`/`IoError`). Значения проходят тот же санитайз, что
+        // все строки S8…S13: пробел → `_`, перевод строки → `¶`, пусто/null → `-`.
+        public static void State (string docPath, string action, int expanded, int selected, bool ok, string error)
+        {
+            string line = "NBTE-STATE " + Safe (Fallback (docPath, "-"))
+                          + " action=" + Safe (Fallback (action, "-"))
+                          + " expanded=" + expanded.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " selected=" + selected.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + (ok ? "ok" : "fail");
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
         }
 
         // Значение для logcat: без переводов строк и без пробелов (см. форматы выше); пусто/null → `-`.

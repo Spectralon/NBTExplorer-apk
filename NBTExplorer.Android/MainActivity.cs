@@ -319,6 +319,20 @@ namespace NBTExplorer.Android
         // размер и пути (строки) — обращений к модели при этом нет.
         private readonly NbtBatchLogic.NbtSelection _selection = new NbtBatchLogic.NbtSelection ();
 
+        // ---- фаза S14: сохранение состояния дерева между запусками ----
+        //
+        // Флаг «состояние дерева восстановлено после открытия документа»: ставится в рабочем
+        // потоке `RestoreTreeStateCore` (путь `OpenDocument`), потребляется в `FinishOpen` на
+        // UI-потоке — там первичный узел набора подбирается из плоского списка по пути и
+        // становится `_selected`. Оба поля (`_selection`, `_treeStateRestored`) живут под
+        // флагом `_busy` на всём пути открытия — как и весь набор фазы S11b.
+        private bool _treeStateRestored;
+
+        // Имя prefs-файла состояния дерева (фреймворковые `SharedPreferences`, БЕЗ AndroidX):
+        // один файл на приложение, ключ записи = путь документа (`FilePath`). Запись живёт на
+        // устройстве до uninstall/очистки данных (осознанная девиация, спека S14).
+        private const string TreeStatePrefsName = "nbte_tree_state";
+
         // ---- фаза S9b: состояние поиска/замены (ПОЛЯ activity, НЕ статика) ----
         //
         // Всё это читается и меняется ТОЛЬКО в рабочем потоке (`Task.Run` скриптового прогона или
@@ -470,6 +484,25 @@ namespace NBTExplorer.Android
                 _formHost.Abandon ();
 
             base.OnDestroy ();
+        }
+
+        // ФАЗА S14: сохранение состояния дерева между запусками (Android-extra).
+        //
+        // `OnPause` вызывается НЕ только при уходе приложения в фон, но и при `force-stop`
+        // (гарантия Android) — поэтому смоук-сценарий `force-stop → start` обязан сохранять
+        // состояние раскрытия/выбора открытого документа: именно это состояние здесь и
+        // снимается. Сохранение АСИНХРОННОЕ: рабочий поток собирает снимок (`SaveTreeStateCore`
+        // — чтение модели строго в рабочем потоке), UI-поток лишь пишет prefs-запись и печатает
+        // строку — UI не блокируется дольше одной записи prefs (решение 1 спеки S14). Пока
+        // рабочий поток занят (`_busy`) — сохранение пропускается: снимок был бы рваным.
+        protected override void OnPause ()
+        {
+            base.OnPause ();
+
+            if (_document == null || _busy)
+                return;
+
+            SaveTreeStateOnPause ();
         }
 
         // Кнопочная/жестовая навигация «назад»: сначала выход из дерева в браузер того же каталога,
@@ -1080,6 +1113,12 @@ namespace NBTExplorer.Android
             DataNode selection = _selected;
             ScriptScope scope = CaptureScope ();
 
+            // ФАЗА S14: снимок корня СТАРОГО дерева для сохранения его состояния перед потерей
+            // документа (смена файла/каталога или перезагрузка). Чтение поля на UI-потоке —
+            // тот же приём, что у снимка `selection` выше; сама модель в рабочем потоке ещё
+            // не тронута, обход сделан ниже в `SaveTreeStateCore`.
+            DataNode oldRoot = _treeRoot;
+
             // ФАЗА S11a: снимок «что теряется/перезагружается» ДО подтверждения. Читаются поля и
             // флаг модели без IO (тот же приём, что индикатор `* unsaved changes` в `StatusLine`).
             // Токен подтверждения различает десктопные случаи: ДРУГОЙ файл — `openfile`
@@ -1130,6 +1169,14 @@ namespace NBTExplorer.Android
                     }
                 }
 
+                // ФАЗА S14: сохранить состояние СТАРОГО документа перед его потерей (смена
+                // документа или перезагрузка того же файла). Снимок берётся ДО сброса набора
+                // выбора — набор и первичный узел часть состояния. Рабочий поток уже держится
+                // `OpenDocument`, поэтому запись prefs выполняется прямо здесь (`SharedPreferences`
+                // потокобезопасен; модель с UI-потока не читается — обход в `SaveTreeStateCore`).
+                if (oldRoot != null && _document != null && !string.IsNullOrEmpty (losingPath))
+                    SaveTreeStateForDocumentChange (oldRoot, losingPath);
+
                 ResetSearchRuntime ();
 
                 // ФАЗА S11b: новый документ = новые объекты модели и новые пути, поэтому набор выбора
@@ -1149,6 +1196,15 @@ namespace NBTExplorer.Android
 
                         if (autoExpandDepth > 0)
                             AutoExpandToDepth (result.Node, 0, autoExpandDepth);
+
+                        // ФАЗА S14: восстановить состояние дерева этого документа (если запись
+                        // есть). Ключ записи — путь документа (тот же, что у хуков сохранения:
+                        // `FilePath`), поэтому повторное открытие того же файла возвращает
+                        // раскрытие, набор выбора и primary. Рабочий поток тот же — модель
+                        // (`Expand ()`, `FindByPath`) трогать с UI-потока нельзя.
+                        string stateKey = !string.IsNullOrEmpty (result.FilePath) ? result.FilePath : path;
+
+                        RestoreTreeStateCore (result.Node, stateKey);
                     }
                 } catch (Exception e) {
                     NbtProbeLog.Failure (path, "open: " + e.GetType ().Name + ": " + e.Message);
@@ -1208,6 +1264,15 @@ namespace NBTExplorer.Android
             _treeRoot = result.Node;
 
             ShowDocumentTree ();
+
+            // ФАЗА S14: если состояние дерева восстановлено, первичный узел набора подбирается
+            // из плоского списка по пути и становится `_selected` (поле UI — выставляется здесь;
+            // рабочий поток восстановил только сам набор и раскрытие). Подсветка всех выбранных
+            // строк уже сделана `RebuildTree` → `SyncSelectionChrome` внутри `ShowDocumentTree`.
+            if (_treeStateRestored) {
+                _treeStateRestored = false;
+                _selected = PrimaryNodeOfSelection (null, null);
+            }
 
             // фаза S9b: курсор поиска подсвечивается ПОСЛЕ первой пересборки плоского списка и ДО
             // пересчёта кнопок — тогда `ApplyActionState` считает возможности именно для найденного
@@ -1400,6 +1465,227 @@ namespace NBTExplorer.Android
             // обращении к модели).
             _canSearchDocument = false;
             HideSearchPanel ();
+        }
+
+        // ============================================================
+        //  ФАЗА S14: сохранение состояния дерева между запусками
+        // ============================================================
+        //
+        // Android-extra (десктопного аналога нет): для каждого документа переживают перезапуск
+        // (а) список раскрытых узлов (канонические `NodePath`), (б) набор выбора (пути +
+        // `Primary`); позиция прокрутки НЕ сохраняется (осознанно). Хранилище — фреймворковые
+        // `SharedPreferences` (БЕЗ AndroidX): prefs-файл `nbte_tree_state` (константа
+        // `TreeStatePrefsName` выше), ключ = путь документа. Канон записи — ЧИСТЫЙ слой
+        // `NbtTreeStateLogic` (три секции через '\u001E' — ASCII RECORD SEPARATOR, пути внутри
+        // секции через '\u001F'; УРОК СМОУКА S14b: разделитель '\n' ЛОМАЕТСЯ платформенным
+        // XML-writer'ом `SharedPreferences` — значение с переводом строки читается с лишними
+        // хвостовыми пробелами, поэтому секции делятся '\u001E', который writer не экранирует).
+        //
+        // Поток-дисциплина (решение 1 спеки S14): модель (`IsExpanded`-обход, `Expand ()`,
+        // `FindByPath`) трогается ТОЛЬКО в рабочем потоке, поэтому
+        //   * `SaveTreeStateCore` — снимок в рабочем потоке и возврат готовой строки; запись
+        //     prefs в UI-продолжении (путь `OnPause`) или прямо в рабочем (путь смены документа,
+        //     где рабочего потока достаточно и UI-продолжения до чтения нового файла нет);
+        //   * `RestoreTreeStateCore` — чтение записи, мутации модели и печать строки — всё в
+        //     рабочем потоке `OpenDocument`; UI-продолжение (`FinishOpen`) лишь подбирает
+        //     первичный узел `_selected` из плоского списка.
+        //
+        // Печать: ровно одна `NBTE-STATE … action=save|restore …` на каждое сохранение и на
+        // каждое восстановление (печататель `NbtProbeLog.State`, формат — только в нём).
+        // Тихая ветка «записи нет» строки НЕ печатает вовсе (решение 2 спеки S14).
+
+        // Точка сохранения из `OnPause` (UI-поток): снимок — в рабочем потоке, запись prefs и
+        // печать — в UI-продолжении (без блокировки UI дольше одной записи prefs).
+        private void SaveTreeStateOnPause ()
+        {
+            DataNode root = _treeRoot;
+            string docPath = _document.FilePath;
+
+            if (root == null || string.IsNullOrEmpty (docPath))
+                return;
+
+            Task.Run (delegate {
+                string error;
+                int expandedCount;
+                int selectedCount;
+                string data = SaveTreeStateCore (root, out error, out expandedCount, out selectedCount);
+                string capturedError = error;
+
+                RunOnUiThread (delegate {
+                    PersistTreeState (docPath, data, capturedError, expandedCount, selectedCount);
+                });
+            });
+        }
+
+        // Точка сохранения СТАРОГО документа перед его сменой/перезагрузкой (вызывается из
+        // рабочего потока `OpenDocument` до сброса выбора и до чтения нового файла): снимок
+        // и запись prefs в одном месте — отдельного UI-продолжения до открытия нового документа
+        // нет, а `SharedPreferences` потокобезопасен.
+        private void SaveTreeStateForDocumentChange (DataNode root, string docPath)
+        {
+            string error;
+            int expandedCount;
+            int selectedCount;
+            string data = SaveTreeStateCore (root, out error, out expandedCount, out selectedCount);
+
+            PersistTreeState (docPath, data, error, expandedCount, selectedCount);
+        }
+
+        // Ядро снимка (ТОЛЬКО рабочий поток): раскрытые пути (порядок обхода `Flatten`) + пути
+        // набора выбора + primary → каноническая строка записи (`NbtTreeStateLogic.Serialize`).
+        // Мутиций и IO нет: читаются только признаки модели (`IsExpanded`, `NodePath`, дети)
+        // и КОПИЯ набора выбора (строки путей — контракт фазы S11b: набор хранит строки, а не
+        // ссылки на узлы, поэтому `Paths ()` безопасно вызывать из рабочего потока).
+        private string SaveTreeStateCore (DataNode root, out string error, out int expandedCount, out int selectedCount)
+        {
+            error = null;
+            expandedCount = 0;
+            selectedCount = 0;
+
+            if (root == null) {
+                error = "no document root";
+                return null;
+            }
+
+            List<string> expanded = new List<string> ();
+            CollectExpandedPaths (root, expanded);
+
+            List<string> selected = _selection.Paths ();
+            string primary = _selection.Primary;
+
+            expandedCount = expanded.Count;
+            selectedCount = selected.Count;
+
+            return NbtTreeStateLogic.Serialize (expanded, selected, primary);
+        }
+
+        // Сбор раскрытых узлов (ТОЛЬКО рабочий поток): обход зеркалит `NbtTreeAdapter.AppendSubtree`
+        // — узел попадает в снимок только если `IsExpanded`, и рекурсия вниз идёт только через
+        // раскрытые узлы (дети существуют лишь после `Expand ()`; `Collapse ()` в модели снимает
+        // `IsExpanded` рекурсивно через `Release ()`, поэтому «раскрытый родитель со свёрнутым
+        // ребёнком» в снимок не попадает). Пустые пути пропускаются (модель пустых имён не даёт:
+        // пустое имя заменяется на `*`).
+        private static void CollectExpandedPaths (DataNode node, List<string> into)
+        {
+            if (node == null || !node.IsExpanded)
+                return;
+
+            string path = node.NodePath;
+
+            if (!string.IsNullOrEmpty (path))
+                into.Add (path);
+
+            foreach (DataNode child in node.Nodes)
+                CollectExpandedPaths (child, into);
+        }
+
+        // Запись prefs + одна строка `NBTE-STATE … action=save …`. Вызывается и с UI-потока
+        // (UI-продолжение `OnPause`), и из рабочего (смена документа): `SharedPreferences`
+        // потокобезопасен, модель не читается. При `data == null` (снимок не собран) или сбое
+        // записи — `result=fail error=io` (единственный токен отказа сохранения, решение 3
+        // спеки S14).
+        private void PersistTreeState (string docPath, string data, string error, int expanded, int selected)
+        {
+            try {
+                if (data == null)
+                    throw new IOException (error ?? "tree state snapshot unavailable");
+
+                // УРОК СМОУКА S14a (region: save ok → force-stop → restore corrupt): запись
+                // СИНХРОННАЯ — `Commit ()`, а не асинхронный `Apply ()`. Запись обязана лечь
+                // на диск ДО выхода из `OnPause`: force-stop прерывает отложенную запись, и
+                // восстановление читает устаревшую/битую версию. Спека S14 разрешает блокировать
+                // UI на одну запись prefs — `Commit ()` и есть ровно одна (маленькая) запись.
+                TreeStatePrefs ().Edit ().PutString (docPath, data).Commit ();
+
+                NbtProbeLog.State (docPath, "save", expanded, selected, true, null);
+            } catch (Exception) {
+                NbtProbeLog.State (docPath, "save", expanded, selected, false, NbtTreeStateLogic.IoError);
+            }
+        }
+
+        // Ядро восстановления (ТОЛЬКО рабочий поток `OpenDocument`, после успешного открытия):
+        // прочитать запись документа, применить раскрытие (`NbtEditScript.FindByPath` +
+        // `Expand ()`; пути, которые не разыменовываются, пропускаются МОЛЧА — решение 2 спеки
+        // S14), восстановить набор выбора и primary, напечатать РОВНО ОДНУ строку
+        // `NBTE-STATE … action=restore …`. Записи нет — тихая ветка БЕЗ строки лога.
+        // Повреждённая запись — `result=fail error=corrupt`, состояние НЕ применяется, запись
+        // НЕ удаляется (повреждение видно в логе — решение 3 спеки S14).
+        //
+        // `expanded=`/`selected=` строки — числа ПРИМЕНЁННЫХ путей (не записи): путь, не
+        // разыменовавшийся в новом дереве, восстановлен не был, и лог не имеет права о нём
+        // врать. `FindByPath` раскрывает всех узлов на пути, поэтому восстановление глубокого
+        // пути автоматически восстанавливает раскрытие его предков.
+        private void RestoreTreeStateCore (DataNode docNode, string docPath)
+        {
+            string data = null;
+
+            try {
+                data = TreeStatePrefs ().GetString (docPath, null);
+            } catch (Exception) {
+                NbtProbeLog.State (docPath, "restore", 0, 0, false, NbtTreeStateLogic.IoError);
+                return;
+            }
+
+            if (data == null)
+                return;   // тихая ветка: записи для этого документа нет — строки лога нет
+
+            List<string> expanded;
+            List<string> selected;
+            string primary;
+
+            if (!NbtTreeStateLogic.TryDeserialize (data, out expanded, out selected, out primary)) {
+                // Повреждённая запись: состояние не восстанавливается. Запись СОЗНАТЕЛЬНО не
+                // удаляется: повреждение обязано остаться видимым (в логе и в prefs).
+                NbtProbeLog.State (docPath, "restore", 0, 0, false, NbtTreeStateLogic.CorruptError);
+                return;
+            }
+
+            int expandedApplied = 0;
+
+            foreach (string path in expanded) {
+                string findError;
+                DataNode node = NbtEditScript.FindByPath (docNode, path, out findError);
+
+                if (node == null)
+                    continue;   // не разыменовавшийся путь — пропускается молча (решение 2 спеки)
+
+                try {
+                    node.Expand ();
+                } catch (Exception) {
+                    continue;   // ленивое чтение может упасть на битом поддереве — тот же пропуск
+                }
+
+                if (node.IsExpanded)
+                    expandedApplied++;
+            }
+
+            int selectedApplied = 0;
+
+            foreach (string path in selected) {
+                // Набор на момент восстановления ПУСТ (сброшен `ResetSelectionForDocumentChange`
+                // до чтения файла), поэтому каждый путь — `Applied`; счётчик на всякий случай
+                // считает именно применённые добавления. `Add` двигает primary на себя, но
+                // финальный primary выставляется ниже явным `TrySetPrimary`.
+                if (_selection.Add (path) == SelectionOp.Applied)
+                    selectedApplied++;
+            }
+
+            if (!string.IsNullOrEmpty (primary))
+                _selection.TrySetPrimary (primary);
+
+            _treeStateRestored = _selection.Count > 0;
+
+            NbtProbeLog.State (docPath, "restore", expandedApplied, selectedApplied, true, null);
+        }
+
+        // Prefs-файл состояния дерева: фреймворковые `SharedPreferences` (БЕЗ AndroidX —
+        // ограничение проекта, report.md §3). Один файл на приложение, режим private.
+        // Тип возврата — интерфейс `ISharedPreferences` (привязка .NET for Android:
+        // `Context.GetSharedPreferences` возвращает его, класса-обёртки `SharedPreferences`
+        // в референсной сборке API 34 нет — CS0246 замерено сборкой этой фазы).
+        private ISharedPreferences TreeStatePrefs ()
+        {
+            return GetSharedPreferences (TreeStatePrefsName, FileCreationMode.Private);
         }
 
         // ============================================================

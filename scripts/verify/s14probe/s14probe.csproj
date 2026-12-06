@@ -1,0 +1,83 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S14 (вне solution; в сборку продукта не входит): сохранение состояния
+    дерева между запусками — ЧИСТЫЙ слой `NBTExplorer.Android\NbtTreeStateLogic.cs` (канон
+    сериализации), формат `NBTE-STATE` и ДИСЦИПЛИНА проводки в `MainActivity.cs` / `strings.xml`
+    (strings.xml в фазе S14 НЕ менялся — новых подписей нет, кнопок нет).
+
+    Android-extra: десктопного аналога нет. Хранилище — фреймворковые `SharedPreferences`
+    (БЕЗ AndroidX): prefs-файл `nbte_tree_state`, ключ = путь документа. Момент сохранения —
+    `OnPause` активности и смена документа в `OpenDocument`; момент восстановления — после
+    успешного `OpenDocument` (в том числе скриптового `nbte-open`). Позиция прокрутки НЕ
+    сохраняется (осознанная девиация спеки S14).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не копии
+    алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs  — ЧИСТЫЙ слой фазы S14: канон записи
+                                                          (три секции через '\u001E' — RECORD
+                                                          SEPARATOR, урок смоука S14b: '\n'
+                                                          ломается платформенным XML-writer'ом
+                                                          SharedPreferences; пути внутри секции
+                                                          через '\u001F'), `Serialize`/
+                                                          `TryDeserialize`, токены `corrupt`/`io`;
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs        — печататель `State` и эталонный регэксп
+                                                          `StatePattern`/`StateRx` (прежние
+                                                          форматы не тронуты — сверка в секции 5);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs      — `FindByPath` (восстановление раскрытия)
+                                                          и whitelist `nbte-act` (AllKinds = 30,
+                                                          вида `state:` НЕ вводился);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs      — слой выбора S11b (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs    — слой S11a (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs       — слой S12a (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs   — слой S13 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs       — слой S8 (сверка, что не затронут).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники собирает
+    net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs` подставлена заглушка
+    `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe, дубликат не создаётся), поэтому
+    формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) round-trip `Serialize`/`TryDeserialize` (пути с пробелами/юникодом,
+    пустые списки, повреждённые записи: 2/4 секции, пустые токены, primary вне selection →
+    отказ); 2) канон разделителей НА фикстурах (в `NodePath` level.dat и r.0.0.mca нет
+    '\n'/'\r'/'\u001E'/'\u001F' — замер полного обхода с раскрытием); 3) строгость `StateRx` (чужой алфавит
+    action=/result=, пустые пути, лишние поля, похожие префиксы, регистр, пробелы); 4) формат
+    `NBTE-STATE` ЭТАЛОННЫМ печатателем (группы регэкспа, санитайз, tag logcat); 5) НЕИЗМЕНЕННОСТЬ
+    прежних форматов (NBTE-CLEAR/NBTE-MOVE/NBTE-MENU эталонными печатателями + их регэкспы,
+    ни одна не матчится `StateRx`) и whitelist без вида `state:`; 6) дисциплина исходников:
+    литерал `NBTE-STATE` только в `NbtProbeLog.cs` (динамический обход всех 18 `.cs` каталога
+    проекта), чистота `NbtTreeStateLogic.cs`, активные проверки проводки в `MainActivity.cs`
+    (числа вхождений ИЗ ЗАМЕРА), эталоны `MainActivity.cs`, `strings.xml` (НЕ менялся),
+    `NbtProbeLog.cs` ПОСЛЕ правок этой фазы; 7) эталонные sha256 `NBTModel.dll` (модель не
+    менялась); 8) побайтовая неизменность исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s14work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с дефисами по
+    бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` / `RESULT: FAIL (n)`; код возврата =
+    число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s14probe</AssemblyName>
+    <RootNamespace>S14Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

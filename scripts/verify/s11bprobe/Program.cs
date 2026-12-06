@@ -2831,7 +2831,7 @@ namespace S11BProbe
                           && logText.Contains ("NBTE-HEX") && logText.Contains ("NBTE-SAVE") && logText.Contains ("NBTE-TREE"),
                    "прежние форматы S6…S11a в NbtProbeLog.cs присутствуют")
             ;
-            EqI (CountOccurrences (logText, "NBTE-CONFIRM"), 5, "формат подтверждения S11a в файле упомянут 5 раз — как до фазы S11b (строка не задета)")
+            EqI (CountOccurrences (logText, "NBTE-CONFIRM"), 6, "формат подтверждения S11a в файле упомянут 6 раз: пять — как до фазы S11b (строка не задета) + один комментарий фазы S14 (отсылка к тому же полю <docPath> в блоке NBTE-STATE)")
             ;
 
             // ---- (3) чистота нового слоя (проверки по КОДУ, а не по комментариям) ----

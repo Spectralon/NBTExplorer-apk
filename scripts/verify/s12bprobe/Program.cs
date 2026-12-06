@@ -65,9 +65,9 @@ namespace S12BProbe
 
         // ---- эталоны исходников ПОСЛЕ правок подфазы S12b-1 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `NbtProbeLog.cs` правился
-        //      фазой S13 (добавлен формат `NBTE-MENU`) — эталон переснят ПОСЛЕ этой правки ----
-        private const int ProbeLogLines = 829;
-        private const long ProbeLogBytes = 73035L;
+        //      фазами S13/S14 (форматы `NBTE-MENU`/`NBTE-STATE`) — эталон переснят ПОСЛЕ правки S14 ----
+        private const int ProbeLogLines = 895;
+        private const long ProbeLogBytes = 79546L;
         private const int ScriptLines = 756;
         private const long ScriptBytes = 47833L;
         private const int ClearLines = 397;
@@ -82,10 +82,10 @@ namespace S12BProbe
         private const int ClearCommentDecor = 35;   // пустые `//` и разделители `// =====`
         private const int ClearCommentQuote = 9;    // цитаты кода модели и идентификаторы
 
-        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S13 (контекстное меню узлов
-        //      дерева: кнопка `Menu` + ядра + диалог; проводка S12b-2 сохранена; значения ИЗМЕРЕНЫ) ----
-        private const int MainActivityLines = 5932;
-        private const long MainActivityBytes = 362780L;
+        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S14 (сохранение состояния
+        //      дерева между запусками; проводки S12b-2/S13 сохранены; значения ИЗМЕРЕНЫ) ----
+        private const int MainActivityLines = 6218;
+        private const long MainActivityBytes = 383327L;
         private const int StringsLines = 150;
         private const long StringsBytes = 11571L;
 
@@ -94,8 +94,9 @@ namespace S12BProbe
         private const int TagDataNodeLines = 465;
         private const int DataNodeLines = 412;
 
-        // число .cs в каталоге Android-проекта (NbtClearLogic.cs + NbtTreeMenuLogic.cs фазы S13)
-        private const int ProjectCsFiles = 17;
+        // число .cs в каталоге Android-проекта (NbtClearLogic.cs фазы S12b + NbtTreeMenuLogic.cs
+        // фазы S13 + NbtTreeStateLogic.cs фазы S14)
+        private const int ProjectCsFiles = 18;
 
         // ============================================================
         //  мини-раннер
@@ -1750,7 +1751,7 @@ namespace S12BProbe
             string dir = RepoPath ("NBTExplorer.Android");
             string[] projectCs = Directory.GetFiles (dir, "*.cs", SearchOption.TopDirectoryOnly);
             Check (projectCs.Length == ProjectCsFiles,
-                   "в каталоге проекта ровно " + Num (ProjectCsFiles) + " исходников (NbtClearLogic.cs + NbtTreeMenuLogic.cs фазы S13), факт=" + Num (projectCs.Length));
+                   "в каталоге проекта ровно " + Num (ProjectCsFiles) + " исходников (NbtClearLogic.cs S12b + NbtTreeMenuLogic.cs S13 + NbtTreeStateLogic.cs S14), факт=" + Num (projectCs.Length));
 
             string clearText = ReadSource (@"NBTExplorer.Android\NbtClearLogic.cs");
             string clearCode = StripComments (clearText ?? "");
@@ -1919,9 +1920,9 @@ namespace S12BProbe
             EqI (LinesOf (clearText ?? "").Length, ClearLines + 1,
                  "NbtClearLogic.cs: строк " + Num (ClearLines) + " (эталон после S12b-1)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtProbeLog.cs")), ProbeLogBytes,
-                 "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S13; S12b-формат не менялся)");
+                 "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S14; S12b-формат не менялся)");
             EqI (LinesOf (logText ?? "").Length, ProbeLogLines + 1,
-                 "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (эталон после добавления формата S13; S12b-формат не менялся)");
+                 "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (эталон после добавления формата S14; S12b-формат не менялся)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtEditScript.cs")), ScriptBytes,
                  "NbtEditScript.cs побайтовый размер " + Num (ScriptBytes) + " B (эталон после добавления вида clearlist)");
             EqI (LinesOf (scriptText ?? "").Length, ScriptLines + 1,
@@ -1965,9 +1966,9 @@ namespace S12BProbe
 
             // ---- (7) проводка S12b-2 в MainActivity.cs и strings.xml ВЫПОЛНЕНА ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S13; проводка S12b-2 сохранена)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S14; проводка S12b-2 сохранена)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S13; проводка S12b-2 сохранена)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S14; проводка S12b-2 сохранена)");
             EqI (CountOccurrences (mainCode, "clearlist"), 2,
                  "в MainActivity.cs вид `clearlist` РОВНО дважды: RunModelAction кнопки + case диспетчера");
             EqI (CountOccurrences (mainCode, "ClearListCore"), 3,

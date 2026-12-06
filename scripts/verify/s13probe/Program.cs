@@ -63,12 +63,14 @@ namespace S13Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S13 (значения ИЗМЕРЕНЫ на этой сборке;
-        //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 5932;
-        private const long MainActivityBytes = 362780L;
-        private const int ProbeLogLines = 829;
-        private const long ProbeLogBytes = 73035L;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S14 (значения ИЗМЕРЕНЫ на этой сборке;
+        //      любое незаметное добавление в эти файлы сломает сверку). `MainActivity.cs` и
+        //      `NbtProbeLog.cs` правились фазой S14 (проводка сохранения состояния дерева и
+        //      формат `NBTE-STATE`); слой S13 (`NbtTreeMenuLogic.cs`) НЕ менялся ----
+        private const int MainActivityLines = 6218;
+        private const long MainActivityBytes = 383327L;
+        private const int ProbeLogLines = 895;
+        private const long ProbeLogBytes = 79546L;
         private const int MenuLines = 220;
         private const long MenuBytes = 13567L;
         private const int StringsLines = 150;
@@ -105,8 +107,9 @@ namespace S13Probe
         private const int MenuCommentDecor = 23;   // пустые `//` и разделители `// =====`
         private const int MenuCommentQuote = 10;   // цитаты кода модели и идентификаторы
 
-        // число .cs в каталоге Android-проекта (с добавлением NbtTreeMenuLogic.cs)
-        private const int ProjectCsFiles = 17;
+        // число .cs в каталоге Android-проекта (NbtTreeMenuLogic.cs фазы S13 + NbtTreeStateLogic.cs
+        // фазы S14)
+        private const int ProjectCsFiles = 18;
 
         // ============================================================
         //  мини-раннер
@@ -952,15 +955,15 @@ namespace S13Probe
             EqI (commentNoCyrillic - commentDecor, MenuCommentQuote,
                  "строк-цитат кода модели и идентификаторов без кириллицы (эталон ИЗМЕРЕН)");
 
-            // ---- (4) эталонные размеры изменённых и новых файлов ПОСЛЕ правок S13 ----
+            // ---- (4) эталонные размеры изменённых и новых файлов ПОСЛЕ правок S14 (слой S13 не менялся) ----
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtTreeMenuLogic.cs")), MenuBytes,
                  "NbtTreeMenuLogic.cs побайтовый размер " + Num (MenuBytes) + " B (эталон после S13)");
             EqI (LinesOf (menuText ?? "").Length, MenuLines + 1,
                  "NbtTreeMenuLogic.cs: строк " + Num (MenuLines) + " (эталон после S13)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtProbeLog.cs")), ProbeLogBytes,
-                 "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S13)");
+                 "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S14; S13-формат не менялся)");
             EqI (LinesOf (logText ?? "").Length, ProbeLogLines + 1,
-                 "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (эталон после добавления формата S13)");
+                 "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (эталон после добавления формата S14; S13-формат не менялся)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtEditScript.cs")), ScriptBytes,
                  "NbtEditScript.cs побайтовый размер " + Num (ScriptBytes) + " B (ЗАМОРОЖЕН: вид `menu:` не вводился)");
             EqI (LinesOf (scriptText ?? "").Length, ScriptLines + 1,
@@ -985,9 +988,9 @@ namespace S13Probe
 
             // ---- (6) ПРОВОДКА S13 в MainActivity.cs ВЫПОЛНЕНА (активные проверки, числа ИЗ ЗАМЕРА) ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S13)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S14; проводка S13 сохранена)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S13)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S14; проводка S13 сохранена)");
             EqI (CountOccurrences (mainCode, "act_menu"), MainActMenu,
                  "ресурсная подпись `act_menu` в MainActivity.cs РОВНО один раз (кнопка `Menu`)");
             EqI (CountOccurrences (mainCode, "DoMenu ("), MainDoMenu, "DoMenu: определение + обработчик кнопки");

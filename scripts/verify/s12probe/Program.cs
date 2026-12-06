@@ -57,11 +57,12 @@ namespace S12Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S13 (контекстное меню узлов
-        //      дерева: кнопка `Menu` + ядра + диалог; прежние проводки S12a/S12b сохранены):
-        //      побайтовая сверка не даёт незаметным дополнительным правкам пройти мимо зонда ----
-        private const int MainActivityLines = 5932;
-        private const long MainActivityBytes = 362780L;
+        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S14 (сохранение состояния дерева
+        //      между запусками: хуки OnPause/смены документа/восстановления; прежние проводки
+        //      S12a/S12b/S13 сохранены): побайтовая сверка не даёт незаметным дополнительным
+        //      правкам пройти мимо зонда ----
+        private const int MainActivityLines = 6218;
+        private const long MainActivityBytes = 383327L;
 
         // ============================================================
         //  мини-раннер
@@ -1801,10 +1802,10 @@ namespace S12Probe
             // ---- MainActivity: ПРОВОДКА S12a-2 ОБЯЗАНА БЫТЬ (кнопки, ядро, диспетчер) ----
             Check (mainText != null, "MainActivity.cs прочитан (сверка проводки S12a-2)");
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + MainActivityLines + " (эталонный размер после проводки S13)")
+                 "MainActivity.cs: строк " + MainActivityLines + " (эталонный размер после проводки S14)")
             ;
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + MainActivityBytes + " B (эталон после проводки S13)");
+                 "MainActivity.cs побайтовый размер " + MainActivityBytes + " B (эталон после проводки S14)");
             Check (mainCode.Contains ("case \"moveup\":") && mainCode.Contains ("case \"movedown\":"),
                    "в диспетчере есть оба узловых вида перемещения (разыменование общим `FindByPath`, диагноз `node not found:` корректен)");
             EqI (CountOccurrences (mainCode, "MoveNodeCore ("), 6,
