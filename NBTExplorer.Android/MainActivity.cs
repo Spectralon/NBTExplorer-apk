@@ -245,6 +245,33 @@ namespace NBTExplorer.Android
         // гашение на время рабочего потока — через `SetActionsEnabled`.
         private Button _menuAction;
 
+        // ФАЗА S15: undo последнего мутационного изменения открытого документа (Android-extra,
+        // десктопного аналога нет — report.md §3). Кнопка `Undo` — ПЯТАЯ в третьем ряду панели
+        // действий. Механизм (решения координатора S15):
+        //   • снапшот = сериализованные байты документа ДО мутации, файл `nbte_undo_<seq>.dat`
+        //     в app-private `Context.CacheDir`; ставится В РАБОЧЕМ ПОТОКЕ хуком в
+        //     `RunModelAction` ДО вызова `work`, только для мутационных видов (канон —
+        //     ЧИСТЫЙ слой `NbtUndoLogic.IsMutatingKind`);
+        //   • стек `_undoStack` — пути файлов снапшотов, LIFO, ёмкость `NbtUndoLogic.Capacity`
+        //     (8); переполнение вытесняет самый СТАРЫЙ снапшот вместе с файлом;
+        //   • ДеВИЦИИ (зафиксированы спекой S15): стек живёт В ПАМЯТИ — между запусками не
+        //     сохраняется; состояние раскрытия/выбора после undo НЕ восстанавливается — выбор
+        //     очищается, раскрытие — как при обычном открытии (глубина `UndoExpandDepth`);
+        //   • потоки: стек мутирует ТОЛЬКО рабочий поток (push в `RunModelAction`, pop в
+        //     `UndoCore`, очистка в `ClearUndoStack` — она вызывается из UI-продолжений, но под
+        //     флагом `_busy` рабочих операций; `_undoLock` страхует от гонок с рабочим потоком);
+        //     `_undoAvailable` — bool для гейта кнопки, обновляется рабочим потоком при
+        //     push/pop (UI читает только bool — та же дисциплина, что у `_canSearchDocument`).
+        private readonly List<string> _undoStack = new List<string> ();
+        private readonly object _undoLock = new object ();
+        private long _undoSeq;
+        private bool _undoAvailable;
+        private Button _undoAction;
+
+        // Глубина автоматического раскрытия после успешного undo — та же, что у обычного
+        // открытия через `nbte-tree` (константа `AutoExpandDepth = 2` выше): корень и его дети.
+        private const int UndoExpandDepth = 2;
+
         // Панель поиска фазы S9b-2. Кнопка `Search` — отдельным рядом (как `Storage access`): в ряд
         // навигации она не влезает, а девять кнопок панели действий S8 трогать нельзя. Сама панель
         // скрыта (`ViewStates.Gone`) до нажатия `Search`; `Close` прячет её, НЕ сбрасывая состояние
@@ -731,6 +758,13 @@ namespace NBTExplorer.Android
             // полю `_menuAction` выше и `DoMenu`/`MenuCore`/`ShowNodeMenuDialog` ниже.
             _menuAction = MakeAction (actions3, Resource.String.act_menu, delegate { DoMenu (); });
 
+            // ФАЗА S15: кнопка `Undo` — ПЯТАЯ в ТОМ ЖЕ третьем ряду (вес 1, тот же `MakeAction`).
+            // Активность — из `ActionState.CanUndo` (стек снапшотов непустой; флаг обновляет
+            // рабочий поток при push/pop), гашение на время рабочего потока — через
+            // `SetActionsEnabled`. Подпись ресурсная (`act_undo`, strings.xml) — контракт смока
+            // `text=` (report.md §6).
+            _undoAction = MakeAction (actions3, Resource.String.act_undo, delegate { DoUndo (); });
+
             _actionPanel.AddView (actions3);
 
             root.AddView (_actionPanel);
@@ -1156,7 +1190,7 @@ namespace NBTExplorer.Android
 
                         // активность кнопок возвращается тем же расчётом, что и после любой операции:
                         // `BeginBusy` их гасил, а отказ не обязан ничего пересчитывать в модели
-                        ActionState declined = CaptureActionState (selection, losingDoc, scope, _searchRules);
+                        ActionState declined = CaptureActionState (selection, losingDoc, scope, _searchRules, _undoAvailable);
                         _rulesSummaryCache = declined.RulesSummary;
 
                         RunOnUiThread (delegate {
@@ -1184,6 +1218,11 @@ namespace NBTExplorer.Android
                 // при отказе выше состояние не меняется вовсе, а пути старого документа в новом
                 // дереве разыменовались бы в чужие теги.
                 ResetSelectionForDocumentChange ();
+
+                // ФАЗА S15: СТАРЫЙ документ теряется — его снапшоты больше не относятся ни к
+                // какому открытому документу: файлы удаляются с диска, стек и флаг гейта
+                // сбрасываются (кнопка `Undo` погаснет до первой мутации нового документа).
+                ClearUndoStack ();
 
                 try {
                     result = NbtDocumentOpener.Open (path);
@@ -1448,6 +1487,11 @@ namespace NBTExplorer.Android
             _treeButton.Enabled = false;
 
             ClearSelection ();
+
+            // фаза S15: выход из режима дерева теряет документ — стек снапшотов очищается
+            // (файлы удаляются с диска, флаг гейта снимается; undo для закрытого документа
+            // невозможен в принципе).
+            ClearUndoStack ();
 
             // фаза S9b: состояние поиска привязано к объектам модели закрытого документа
             // (`ISearchState.RootNode`, итератор обхода, узел-курсор) — при смене/закрытии
@@ -1762,7 +1806,7 @@ namespace NBTExplorer.Android
                 // только для отказа, чтобы вернуть кнопкам реальную активность
                 ActionState state = new ActionState ();
                 try {
-                    state = CaptureActionState (scope.Selection, target, scope, _searchRules);
+                    state = CaptureActionState (scope.Selection, target, scope, _searchRules, _undoAvailable);
                 } catch (Exception e) {
                     NbtProbeLog.Failure (docPath, "confirm inspect: " + e.GetType ().Name + ": " + e.Message);
                 }
@@ -2242,6 +2286,13 @@ namespace NBTExplorer.Android
             // (`BuildNodeContextMenu` на набор не смотрит), объект меню — первичный узел.
             public bool CanMenu;
 
+            // фаза S15: undo доступен, когда стек снапшотов НЕПУСТ. Флаг НЕ считается по модели —
+            // это состояние activity (`_undoAvailable`, обновляет рабочий поток при push/pop);
+            // в `CaptureActionState` он принимается параметром (метод статический и полей activity
+            // не читает). Гейт ОДИНОЧНЫЙ: undo работает и при групповом выборе (откатывает
+            // документ целиком, а не выбранные теги).
+            public bool CanUndo;
+
             // фаза S9b-2: есть ли у открытого документа КОРЕНЬ ПОИСКА (`CanSearchNode` выбранного
             // узла / тег-корня / узла документа) — по этому флагу активна кнопка `Search`.
             public bool CanSearch;
@@ -2303,6 +2354,13 @@ namespace NBTExplorer.Android
             Task.Run (delegate {
                 ActionOutcome outcome;
 
+                // ФАЗА S15: снимок документа ДО мутации (рабочий поток, ДО `work`): только для
+                // мутационных видов (канон — `NbtUndoLogic.IsMutatingKind`; вид меню приходит как
+                // `menu:<токен>` — префикс учитывает сам предикат). Метод сам исключение-proof:
+                // сбой снапшота НЕ отменяет операцию (undo просто не получит этот слой).
+                if (NbtUndoLogic.IsMutatingKind (what))
+                    TryPushUndoSnapshot ();
+
                 try {
                     outcome = work (target);
                 } catch (Exception e) {
@@ -2312,7 +2370,7 @@ namespace NBTExplorer.Android
                     outcome.Failed = true;
                 }
 
-                ActionState state = CaptureActionState (outcome.DropSelection ? null : selection, doc, scope, _searchRules);
+                ActionState state = CaptureActionState (outcome.DropSelection ? null : selection, doc, scope, _searchRules, _undoAvailable);
 
                 // фаза S9b-2b: кэш канона правил обновляется ЗДЕСЬ, в рабочем потоке: строку уже
                 // посчитал `CaptureActionState`, а `FormatRules` на UI-потоке вызван быть не может
@@ -2375,7 +2433,7 @@ namespace NBTExplorer.Android
             ScriptScope scope = CaptureScope ();
 
             Task.Run (delegate {
-                ActionState state = CaptureActionState (selection, doc, scope, _searchRules);
+                ActionState state = CaptureActionState (selection, doc, scope, _searchRules, _undoAvailable);
 
                 // фаза S9b-2b: тот же рабочий поток обновляет и кэш канона правил (см. `RunModelAction`)
                 _rulesSummaryCache = state.RulesSummary;
@@ -2391,7 +2449,9 @@ namespace NBTExplorer.Android
         // Возможности узла + корня документа + канон правил. ВСЁ это считается в рабочем потоке, а
         // `rules` передаётся параметром (снимок поля `_searchRules`, который делает вызывающий код
         // внутри `Task.Run`), чтобы метод оставался статическим и явно не читал полей activity.
-        private static ActionState CaptureActionState (DataNode node, DataNode doc, ScriptScope scope, GroupRule rules)
+        // ФАЗА S15: по той же причине флаг undo (`_undoAvailable`) принимается параметром
+        // `undoAvailable` — вызывающий код читает его в рабочем потоке (там же, где его пишут).
+        private static ActionState CaptureActionState (DataNode node, DataNode doc, ScriptScope scope, GroupRule rules, bool undoAvailable)
         {
             ActionState state = new ActionState ();
 
@@ -2445,6 +2505,13 @@ namespace NBTExplorer.Android
             // в рабочем потоке. Out-отказ не нужен: кнопка активна ровно тогда, когда меню
             // непустое, а тексты отказа печатает ядро `MenuCore`.
             state.CanMenu = (node != null) && NbtTreeMenuLogic.BuildMenu (node, out _).Count > 0;
+
+            // ФАЗА S15: гейт кнопки `Undo` — ВНЕ группового блока: undo откатывает ДОКУМЕНТ
+            // ЦЕЛИКОМ (последний снапшот), а не выбранные теги, поэтому групповой выбор
+            // (`GroupMoveBlocked`) его не гасит. Считается по параметру `undoAvailable` (снимок
+            // `_undoAvailable`, сделанный вызывающим кодом в рабочем потоке — там же, где поле
+            // обновляется при push/pop).
+            state.CanUndo = undoAvailable;
 
             state.CanSave = (doc != null);
 
@@ -2518,6 +2585,10 @@ namespace NBTExplorer.Android
             // непустое меню); при групповом выборе остаётся активной — объект меню первичный узел
             _menuAction.Enabled = state.CanMenu;
 
+            // фаза S15: кнопка `Undo` — из флага, принятого рабочим потоком параметром
+            // `undoAvailable` (стек снапшотов непустой); групповой выбор его НЕ гасит
+            _undoAction.Enabled = state.CanUndo;
+
             _doneAction.Enabled = (_actionPanel != null && _actionPanel.Visibility == ViewStates.Visible);
 
             // фаза S9b-2: панель поиска обновляется ТОГДА ЖЕ, когда обновляется панель действий —
@@ -2556,6 +2627,11 @@ namespace NBTExplorer.Android
             // фаза S13: ОБЯЗАТЕЛЬНАЯ точка — кнопка `Menu` гаснет вместе со всей панелью на время
             // рабочего потока (`BeginBusy`), иначе тап попал бы в модель во время чужой операции
             _menuAction.Enabled = enabled;
+
+            // фаза S15: ОБЯЗАТЕЛЬНАЯ точка — кнопка `Undo` гаснет вместе со всей панелью на время
+            // рабочего потока (`BeginBusy`), иначе тап попал бы в рабочий поток отката во время
+            // чужой операции; реальная активность возвращается через `ApplyActionState`
+            _undoAction.Enabled = enabled;
 
             _doneAction.Enabled = enabled;
         }
@@ -2827,6 +2903,280 @@ namespace NBTExplorer.Android
             }
 
             RunModelAction ("menu", node, delegate (DataNode target) { return MenuCore (target); });
+        }
+
+        // ============================================================
+        //  ФАЗА S15: undo последнего мутационного изменения (Android-extra)
+        // ============================================================
+        //
+        // Десктопного аналога нет вовсе (report.md §3 «Не реализовано: undo»). Механизм —
+        // решения координатора S15 (спека п.«Решения» 1/3/4):
+        //   • снапшот = сериализованные байты документа ДО мутации: файл
+        //     `nbte_undo_<seq>.dat` в app-private `Context.CacheDir`; сериализация — ТЕМ ЖЕ
+        //     модельным writer'ом, что и `NbtFileDataNode.SaveCore` (`NbtTree.WriteTo` через
+        //     `NBTFile.GetDataOutputStream`), сжатие — как у документа (`_compressionType`);
+        //     `NbtFileDataNode.TryCreateFrom` пробует gzip, затем none — любой из них годен;
+        //   • снапшот ставится В РАБОЧЕМ ПОТОКЕ ДО мутации (хук в `RunModelAction` перед
+        //     `work`); виды — канон ЧИСТОГО слоя `NbtUndoLogic.IsMutatingKind` (включая вид
+        //     меню `menu:moveup`/`menu:movedown`); скриптовые `nbte-act`-операции хуком НЕ
+        //     покрыты (спека фиксирует хук именно в `RunModelAction`);
+        //   • стек — LIFO, ёмкость `NbtUndoLogic.Capacity` (8); переполнение вытесняет самый
+        //     СТАРЫЙ снапшот вместе с файлом; стек живёт В ПАМЯТИ (между запусками не
+        //     сохраняется — девиация спеки S15 п.3);
+        //   • успешный undo заменяет документ разобранным узлом, раскрывает до глубины
+        //     `UndoExpandDepth` (как при обычном открытии), ОЧИЩАЕТ выбор (девиация: состояние
+        //     раскрытия/выбора после undo не восстанавливается) и удаляет файл снапшота;
+        //   • ровно одна `NBTE-UNDO <docPath> result=ok|fail[ error=<токен>]` на попытку
+        //     (печататель `NbtProbeLog.Undo`, формат — только там); при успехе Rebuild=true —
+        //     ровно одна `NBTE-TREE` в UI-продолжении.
+        //   • РЕГИОН/КАТАЛОГ: single-file-сериализация region-документа невозможна (это набор
+        //     чанков), поэтому `TryPushUndoSnapshot` для них снапшот НЕ ставит — кнопка `Undo`
+        //     для таких документов гаснет (стек пуст). Зафиксировано как девиация в отчёте.
+        //
+        // Потоки: `_undoStack` мутирует рабочий поток (push — хук `RunModelAction`, pop —
+        // `UndoCore`); `ClearUndoStack` вызывается из рабочего потока `OpenDocument` и из
+        // UI-продолжения `ClearDocument` — `_undoLock` страхует от гонки. `_undoAvailable` —
+        // bool для гейта (UI читает только bool — дисциплина `_canSearchDocument`).
+
+        // Рефлексия в приватные поля `NbtFileDataNode` (`_tree` — NbtTree с ТЕКУЩИМ
+        // in-memory-состоянием, `_compressionType` — сжатие документа). Зачем рефлексия: у
+        // модели НЕТ публичного API сериализации узла документа в произвольный путь
+        // (`NbtFileDataNode.SaveCore` пишет только в свой `_path`, `_tree` приватен;
+        // `CompoundTagContainer` корневой `TagNodeCompound` не отдаёт), а правка NBTModel
+        // спеку S15 не входит. Поля стабильны (модель с фазы S5 не менялась); если поле
+        // исчезнет — `UndoTreeField == null` и снапшоты не ставятся (операция НЕ прерывается).
+        private static readonly System.Reflection.FieldInfo UndoTreeField =
+            typeof (NbtFileDataNode).GetField ("_tree",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+        private static readonly System.Reflection.FieldInfo UndoCompressionField =
+            typeof (NbtFileDataNode).GetField ("_compressionType",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+        // Кнопка `Undo` (пятая в третьем ряду): объект операции — ДОКУМЕНТ ЦЕЛИКОМ, а не
+        // выбранный тег, поэтому выбор не требуется и цель — узел документа (как у `save`).
+        private void DoUndo ()
+        {
+            DataNode doc = DocumentNode ();
+
+            RunModelAction ("undo", doc, delegate (DataNode target) { return UndoCore (); });
+        }
+
+        // Снапшот ДО мутации (рабочий поток, хук `RunModelAction` до `work`). Любой отказ —
+        // МОЛЧАЛИВЫЙ и НЕ отменяет операцию: неудачный снапшот означает лишь, что undo не
+        // получит этот слой. Исключение наружу не выпускается намеренно (каркас `work` уже
+        // имеет свой обработчик, и сбой кэша не имеет права уронить операцию модели).
+        private void TryPushUndoSnapshot ()
+        {
+            try {
+                DataNode doc = DocumentNode ();
+                NbtFileDataNode fileDoc = doc as NbtFileDataNode;
+
+                // region/каталог/модель без дерева — single-file-сериализации нет (см. выше).
+                if (fileDoc == null || UndoTreeField == null)
+                    return;
+
+                NbtTree tree = (NbtTree) UndoTreeField.GetValue (fileDoc);
+                string docFile = (_document != null) ? _document.FilePath : null;
+
+                if (tree == null) {
+                    // Документ НИ РАЗУ не раскрывался (`_tree` появляется только в
+                    // `ExpandCore`): мутаций в нём до этой операции быть не могло, поэтому
+                    // состояние на диске РАВНО состоянию до мутации — снапшот есть копия
+                    // самого файла (`NbtFileDataNode.TryCreateFrom` читает gzip/none как есть).
+                    if (string.IsNullOrEmpty (docFile) || !File.Exists (docFile))
+                        return;
+
+                    lock (_undoLock) {
+                        _undoSeq++;
+                        string snapshot = Path.Combine (CacheDir.AbsolutePath, NbtUndoLogic.SnapshotName (_undoSeq));
+
+                        File.Copy (docFile, snapshot, true);
+                        PushUndoLocked (snapshot);
+                    }
+
+                    return;
+                }
+
+                // Документ раскрыт: сериализуем ТЕКУЩЕЕ in-memory-состояние тем же writer'ом,
+                // что и `NbtFileDataNode.SaveCore` (сжатие — как у документа; резерв — GZip,
+                // его тоже разбирает `TryCreateFrom`).
+                Substrate.Core.CompressionType compression = (UndoCompressionField != null)
+                    ? (Substrate.Core.CompressionType) UndoCompressionField.GetValue (fileDoc)
+                    : Substrate.Core.CompressionType.GZip;
+
+                lock (_undoLock) {
+                    _undoSeq++;
+                    string snapshot = Path.Combine (CacheDir.AbsolutePath, NbtUndoLogic.SnapshotName (_undoSeq));
+
+                    using (Stream stream = new Substrate.Core.NBTFile (snapshot).GetDataOutputStream (compression)) {
+                        tree.WriteTo (stream);
+                    }
+
+                    PushUndoLocked (snapshot);
+                }
+            } catch (Exception) {
+                // сбой снапшота — не сбой операции (см. комментарий выше)
+            }
+        }
+
+        // Push под `_undoLock` + вытеснение по ёмкости: самый СТАРЫЙ снапшот (`_undoStack[0]`)
+        // удаляется вместе с файлом (LIFO — стек дописывается в конец). Вызывается из рабочего
+        // потока под `_undoLock`.
+        private void PushUndoLocked (string snapshotPath)
+        {
+            _undoStack.Add (snapshotPath);
+
+            while (_undoStack.Count > NbtUndoLogic.Capacity) {
+                string oldest = _undoStack[0];
+
+                _undoStack.RemoveAt (0);
+                DeleteUndoSnapshot (oldest);
+            }
+
+            _undoAvailable = true;
+        }
+
+        // Ядро undo (рабочий поток): pop снапшота → разбор → замена документа → удаление файла.
+        // РОВНО одна `NBTE-UNDO` на попытку (печататель `NbtProbeLog.Undo`); при отказе
+        // документ НЕ тронут (десктопная дисциплина отказа S12a/S12b).
+        private ActionOutcome UndoCore ()
+        {
+            ActionOutcome outcome = new ActionOutcome ();
+            string docPath = DocumentProbePath (DocumentNode ());
+
+            string snapshotPath = null;
+
+            lock (_undoLock) {
+                // `_document == null` при непустом стеке недостижим (очистка стека привязана к
+                // смене/закрытию документа), но проверка делает отказ единым (`nostack`).
+                if (_document != null && _undoStack.Count > 0) {
+                    snapshotPath = _undoStack[_undoStack.Count - 1];
+                    _undoStack.RemoveAt (_undoStack.Count - 1);
+                    _undoAvailable = _undoStack.Count > 0;
+                }
+            }
+
+            // 1. Стек пуст (или документа нет) — откатывать нечего. Кнопка по гейту погашена,
+            //    но ядро печатает отказ само: пробел в логе «кнопка не сработала» недопустим.
+            if (string.IsNullOrEmpty (snapshotPath)) {
+                NbtProbeLog.Undo (docPath, false, NbtUndoLogic.ErrorToken (NbtUndoLogic.UndoOp.NoStack));
+
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = NbtUndoLogic.ErrorText (NbtUndoLogic.UndoOp.NoStack);
+
+                return outcome;
+            }
+
+            // 2. Разбор снапшота: `NbtFileDataNode.TryCreateFrom` пробует gzip, затем none —
+            //    любой годен; null — отказ разбора, исключение — отказ ввода-вывода. Файл
+            //    удаляется в обоих случаях: битый снапшот не должен занимать кэш и не должен
+            //    переигрываться повторно.
+            NbtFileDataNode restored = null;
+            NbtUndoLogic.UndoOp failOp = NbtUndoLogic.UndoOp.Parse;
+
+            try {
+                restored = NbtFileDataNode.TryCreateFrom (snapshotPath);
+            } catch (Exception) {
+                failOp = NbtUndoLogic.UndoOp.Io;
+            }
+
+            if (restored == null) {
+                DeleteUndoSnapshot (snapshotPath);
+
+                NbtProbeLog.Undo (docPath, false, NbtUndoLogic.ErrorToken (failOp));
+
+                outcome.Failed = true;
+                outcome.Rebuild = false;
+                outcome.Note = NbtUndoLogic.ErrorText (failOp) + ": " + snapshotPath;
+
+                return outcome;
+            }
+
+            // 3. Замена документа разобранным узлом (рабочий поток — модель трогается здесь;
+            //    `_document` перезаписывается целиком, как при открытии; `FilePath` — прежний:
+            //    откатывается ТОТ ЖЕ файл).
+            _document.Node = restored;
+            _treeRoot = restored;
+            _document.ChunkCount = -1;
+            _document.Error = null;
+
+            // Раскрытие — как при обычном открытии (глубина `UndoExpandDepth`); NBTE-EXPAND не
+            // печатается: первичное раскрытие фиксирует единственная `NBTE-TREE` UI-продолжения
+            // (комментарий `AutoExpandToDepth`).
+            AutoExpandToDepth (restored, 0, UndoExpandDepth);
+
+            // Тег-корень — канон `NbtDocumentOpener.ResolveTagsRoot` (приватный; логика
+            // продублирована здесь дословно: одиночный compound-ребро → спуск на уровень ниже и
+            // его раскрытие; иначе — сам узел). Без этого `CaptureScope.TagsRoot` указывал бы на
+            // узлы СТАРОГО дерева (поиск/замена обошли бы мёртвый узел).
+            _document.TagsRoot = UndoTagsRootCore (restored);
+            _document.ChildCount = (_document.TagsRoot != null) ? _document.TagsRoot.Nodes.Count : 0;
+
+            // 4. Файл снапшота удалён — undo израсходован.
+            DeleteUndoSnapshot (snapshotPath);
+
+            NbtProbeLog.Undo (docPath, true, null);
+
+            // Девиация (спека S15 решение 4): состояние раскрытия/выбора НЕ восстанавливается —
+            // выбор очищается (UI-продолжение по `ActionOutcome.DropSelection` вызывает
+            // `ClearSelection`: строка `NBTE-SELECT … action=clear` печатается, только если
+            // набор был непустым).
+            outcome.Rebuild = true;
+            outcome.DropSelection = true;
+            outcome.Note = "undo: " + docPath;
+
+            return outcome;
+        }
+
+        // Удаление файла снапшота (best-effort: отсутствующий файл — не ошибка; сбой удаления
+        // не имеет права сделать отказ undo/вытеснения видимым как сбой операции).
+        private static void DeleteUndoSnapshot (string snapshotPath)
+        {
+            try {
+                if (!string.IsNullOrEmpty (snapshotPath))
+                    File.Delete (snapshotPath);
+            } catch (Exception) {
+                // удаление не отменяет итог операции
+            }
+        }
+
+        // Очистка стека при СМЕНЕ/ЗАКРЫТИИ документа (правка 3 спеки S15): все файлы удаляются
+        // с диска, флаг гейта снимается. Вызывается из рабочего потока `OpenDocument` (перед
+        // открытием нового документа) и из `ClearDocument` (UI-поток; файлы кэша малы,
+        // удаление best-effort). Под `_undoLock` — против параллельного рабочего потока.
+        private void ClearUndoStack ()
+        {
+            lock (_undoLock) {
+                foreach (string snapshot in _undoStack)
+                    DeleteUndoSnapshot (snapshot);
+
+                _undoStack.Clear ();
+                _undoAvailable = false;
+            }
+        }
+
+        // Тег-корень после undo — канон `NbtDocumentOpener.ResolveTagsRoot` (метод приватный,
+        // логика продублирована дословно). Узел уже раскрыт `AutoExpandToDepth`, поэтому
+        // `child.Expand ()` здесь — повторный no-op (`ExpandCore` ленив и идемпотентен).
+        private static DataNode UndoTagsRootCore (DataNode node)
+        {
+            if (node is NbtFileDataNode && node.Nodes.Count == 1) {
+                DataNode child = null;
+
+                foreach (DataNode n in node.Nodes) {
+                    child = n;
+                    break;
+                }
+
+                if (child is TagCompoundDataNode) {
+                    child.Expand ();
+                    return child;
+                }
+            }
+
+            return node;
         }
 
         // ФАЗА S11b: `Delete` удаляет ВЕСЬ набор выбора (одиночный выбор — частный случай того же

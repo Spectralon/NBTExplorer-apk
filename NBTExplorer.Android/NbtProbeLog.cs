@@ -63,6 +63,11 @@ namespace NBTExplorer.Android
     // блоке «фаза S14»:
     //   NBTE-STATE <docPath> action=<save|restore> expanded=<N> selected=<N> result=ok|fail[ error=<токен>]
     //
+    // Новая строка фазы S15 (undo последнего мутационного изменения открытого документа —
+    // Android-extra, десктопного аналога нет) — добавлена БЕЗ изменения перечисленных выше
+    // форматов; её печататель и эталонный регэксп — ниже, в блоке «фаза S15»:
+    //   NBTE-UNDO <docPath> result=ok|fail[ error=<токен>]
+    //
     // Парсинг: `<путь>`, `<nodePath>` и `<docPath>` могут содержать пробелы, поэтому поля «путь»
     // берут жадной группой до следующего ключевого маркера, например:
     //   ^NBTE-TREE (.+) visible=(\d+) expanded=(\d+) maxDepth=(-?\d+)$
@@ -613,6 +618,43 @@ namespace NBTExplorer.Android
         // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
         public static readonly Regex StateRx = new Regex (StatePattern, RegexOptions.CultureInvariant);
 
+        // ----- фаза S15: undo последнего мутационного изменения -----
+        //
+        //   NBTE-UNDO <docPath> result=ok|fail[ error=<токен>]
+        //       РОВНО ОДНА строка на КАЖДУЮ попытку undo (кнопка `Undo` третьего ряда панели
+        //       действий, пятая; отказная тоже печатается: иначе «кнопка не сработала»
+        //       неотличима от «кнопки нет»). Android-extra: десктопного аналога нет (report.md
+        //       §3 «Не реализовано: undo»). Механизм: стек снапшотов документа (сериализованные
+        //       байты ДО мутации, файлы `nbte_undo_<seq>.dat` в app-private `Context.CacheDir`,
+        //       ёмкость 8, LIFO — канон `NbtUndoLogic`); снапшот ставится в рабочем потоке ДО
+        //       мутации (хук в `RunModelAction`, виды — канон `NbtUndoLogic.IsMutatingKind`).
+        //       Девиации спеки S15: стек живёт В ПАМЯТИ (между запусками не сохраняется),
+        //       состояние раскрытия/выбора после undo НЕ восстанавливается (выбор очищается).
+        //   поля:
+        //     `<docPath>` — АБСОЛЮТНЫЙ ПУТЬ ФАЙЛА документа, который откатывается (тот же, что
+        //          у `NBTE-TREE`/`NBTE-SAVE`/`NBTE-STATE`). Санитайз обычный (пробел → `_`,
+        //          перевод строки → `¶`), пустое/null → `-`;
+        //     `result=` — `ok` = undo выполнен (документ заменён разобранным снапшотом, файл
+        //          снапшота удалён, дерево перестроено — ровно одна `NBTE-TREE` после строки),
+        //          `fail` = нет; при `fail` документ НЕ тронут;
+        //     `error=` — только при `fail`: короткий токен БЕЗ пробелов из `NbtUndoLogic.
+        //          ErrorToken` (`nostack` — стек пуст, откатывать нечего; `parse` — файл
+        //          снапшота не разобрался (`NbtFileDataNode.TryCreateFrom` вернул null, файл
+        //          удалён); `io` — сбой чтения/записи/удаления каталога снапшотов).
+        //          Разделение обязательно: булева подмена «всё одно fail» скрывала причину в
+        //          S11b/S12a/S14.
+        //     ^NBTE-UNDO (\S+) result=(ok|fail)(?: error=([a-z]+))?$
+        //
+        // Дисциплина: литерал этой строки формата, как и всех остальных, живёт ТОЛЬКО в
+        // настоящем файле; в `MainActivity.cs` / `NbtUndoLogic.cs` — только вызовы печатателя и
+        // токены отказа (проверяет зонд `scripts\verify\s15probe`).
+
+        // Эталонный шаблон строки undo (тот же текст, что в комментарии выше).
+        public const string UndoPattern = @"^NBTE-UNDO (\S+) result=(ok|fail)(?: error=([a-z]+))?$";
+
+        // Регэксп ЭТОГО же шаблона — его же использует координатор для разбора смоука и зонд.
+        public static readonly Regex UndoRx = new Regex (UndoPattern, RegexOptions.CultureInvariant);
+
         // Токены поля `op=` строки NBTE-REPLSET (один источник истины: их же использует MainActivity).
         public const string ReplOpAdd = "add";
         public const string ReplOpDel = "del";
@@ -855,6 +897,24 @@ namespace NBTExplorer.Android
                           + " action=" + Safe (Fallback (action, "-"))
                           + " expanded=" + expanded.ToString (System.Globalization.CultureInfo.InvariantCulture)
                           + " selected=" + selected.ToString (System.Globalization.CultureInfo.InvariantCulture)
+                          + " result=" + (ok ? "ok" : "fail");
+
+            if (!string.IsNullOrEmpty (error))
+                line += " error=" + Safe (error);
+
+            Info (line);
+        }
+
+        // ----- фаза S15: печататель строки undo (формат — см. блок «фаза S15» выше) ----
+        //
+        // РОВНО ОДНА строка на КАЖДУЮ попытку undo; печатается из ОДНОЙ точки
+        // (`MainActivity.UndoCore`), поэтому «одна строка на попытку» обеспечивается структурой
+        // кода. `docPath` — путь документа, который откатывается; `error` — короткий токен
+        // из `NbtUndoLogic.ErrorToken` (только при `fail`). Значения проходят тот же санитайз,
+        // что все строки S8…S14: пробел → `_`, перевод строки → `¶`, пусто/null → `-`.
+        public static void Undo (string docPath, bool ok, string error)
+        {
+            string line = "NBTE-UNDO " + Safe (Fallback (docPath, "-"))
                           + " result=" + (ok ? "ok" : "fail");
 
             if (!string.IsNullOrEmpty (error))

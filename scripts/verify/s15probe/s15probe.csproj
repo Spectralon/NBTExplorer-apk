@@ -1,0 +1,93 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S15 (вне solution; в сборку продукта не входит): undo последнего
+    мутационного изменения открытого документа — ЧИСТЫЙ слой `NBTExplorer.Android\
+    NbtUndoLogic.cs` (канон видов-мутаций, ёмкость/имена снапшотов, токены/тексты отказов),
+    формат `NBTE-UNDO` и ДИСЦИПЛИНА проводки в `MainActivity.cs` / `strings.xml`.
+
+    Android-extra: десктопного аналога нет (report.md §3 «Не реализовано: undo»). Механизм
+    (решения координатора S15): стек снапшотов документа (сериализованные байты ДО мутации,
+    файлы `nbte_undo_<seq>.dat` в app-private `Context.CacheDir`, ёмкость 8, LIFO); снапшот
+    ставится в рабочем потоке хуком в `RunModelAction` ДО мутации (виды — канон
+    `NbtUndoLogic.IsMutatingKind`); кнопка `Undo` — пятая в третьем ряду панели действий.
+    Девиации: стек живёт В ПАМЯТИ (между запусками не сохраняется), состояние раскрытия/
+    выбора после undo НЕ восстанавливается (выбор очищается).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не
+    копии алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtUndoLogic.cs       — ЧИСТЫЙ слой фазы S15: канон
+                                                           видов-мутаций `MutatingKinds`/
+                                                           `IsMutatingKind` (включая вид меню
+                                                           `menu:<токен>` и пару `new`/
+                                                           `create`), `Capacity = 8`,
+                                                           `SnapshotName` (`nbte_undo_<seq>.
+                                                           dat`), токены/тексты `nostack|
+                                                           parse|io`;
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs        — печататель `Undo` и эталонный
+                                                           регэксп `UndoPattern`/`UndoRx`
+                                                           (прежние форматы не тронуты —
+                                                           сверка в секции 7);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs      — whitelist `nbte-act` (AllKinds =
+                                                           30, вида `undo:` НЕ вводился) и
+                                                           `FindByPath`;
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs       — слой S8 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs      — слой выбора S11b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs    — слой S11a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs       — слой S12a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs      — слой S12b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs   — слой S13 (сверка).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники
+    собирает net8.0-консоль, и есть доказательство чистоты слоя. Для `NbtProbeLog.cs`
+    подставлена заглушка `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется из s8probe,
+    дубликат не создаётся), поэтому формат проверяется НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) канон `IsMutatingKind` — полный перебор whitelist `AllKinds`
+    (30 видов) с ожидаемой булевой таблицей + нормализация + префикс `menu:`; 2) ёмкость
+    `Capacity = 8` и канон имён снапшотов; 3) токены/тексты отказов `nostack|parse|io`;
+    4) формат `NBTE-UNDO` ЭТАЛОННЫМ печатателем (группы регэкспа, санитайз, tag logcat);
+    5) строгость `UndoRx` (чужой алфавит result=/error=, пустые пути, лишние поля, похожие
+    префиксы, регистр, пробелы); 6) механика снапшота НА фикстуре: сериализация текущего
+    состояния документа модельным writer'ом (`NbtTree.WriteTo` через
+    `NBTFile.GetDataOutputStream`, сжатие как у документа) → разбор `NbtFileDataNode.
+    TryCreateFrom` → идентичность обхода; битый снапшот → null (отказ `parse`); 7)
+    НЕИЗМЕНЕННОСТЬ прежних форматов (NBTE-STATE/CLEAR/MOVE/MENU/CONFIRM эталонными
+    печатателями + их регэкспы, ни одна не матчится `UndoRx`) и whitelist без вида `undo:`;
+    8) дисциплина исходников: литерал `NBTE-UNDO` только в `NbtProbeLog.cs` (динамический
+    обход всех 19 `.cs` каталога проекта), чистота `NbtUndoLogic.cs`, активные проверки
+    проводки в `MainActivity.cs` (числа вхождений ИЗ ЗАМЕРА), эталоны `MainActivity.cs`,
+    `strings.xml` (66 записей), `NbtProbeLog.cs`, `NbtUndoLogic.cs` ПОСЛЕ правок этой фазы;
+    9) эталонные sha256 `NBTModel.dll` (модель не менялась); 10) побайтовая неизменность
+    исходных фикстур после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s15work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s15probe</AssemblyName>
+    <RootNamespace>S15Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtUndoLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

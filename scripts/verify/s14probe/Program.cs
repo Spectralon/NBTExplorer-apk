@@ -59,22 +59,22 @@ namespace S14Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S14 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S15 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6218;
-        private const long MainActivityBytes = 383327L;
+        private const int MainActivityLines = 6568;
+        private const long MainActivityBytes = 408608L;
 
         // NbtTreeStateLogic.cs — эталон ПОСЛЕ правки S14b (SectionSep = '\u001E', урок
-        // платформенного XML-writer'а SharedPreferences в комментариях канона).
+        // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15 НЕ менялся.
         private const int StateLines = 175;
         private const long StateBytes = 12440L;
-        private const int ProbeLogLines = 895;
-        private const long ProbeLogBytes = 79546L;
+        private const int ProbeLogLines = 955;
+        private const long ProbeLogBytes = 85131L;
 
-        // strings.xml в фазе S14 НЕ менялся (кнопок нет, подписи не нужны): эталоны S13.
-        private const int StringsLines = 150;
-        private const long StringsBytes = 11571L;
-        private const int StringsRecords = 65;
+        // strings.xml в фазе S14 НЕ менялся; в фазе S15 добавлена подпись `act_undo` (66 записей).
+        private const int StringsLines = 158;
+        private const long StringsBytes = 12177L;
+        private const int StringsRecords = 66;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `state:` не вводился): эталон s13probe.
         private const int ScriptLines = 756;
@@ -96,8 +96,8 @@ namespace S14Probe
         private const int MainLayerRefs = 5;            // Serialize + TryDeserialize + CorruptError + два IoError
         private const int MainStateLiteral = 0;         // литерал формата в MainActivity запрещён
 
-        // число .cs в каталоге Android-проекта (с добавлением NbtTreeStateLogic.cs)
-        private const int ProjectCsFiles = 18;
+        // число .cs в каталоге Android-проекта (с добавлением NbtTreeStateLogic.cs и NbtUndoLogic.cs)
+        private const int ProjectCsFiles = 19;
 
         // ============================================================
         //  мини-раннер
@@ -1062,11 +1062,11 @@ namespace S14Probe
             // ---- (7) strings.xml: НЕ менялся в фазе S14 (кнопок нет, подписи не нужны) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон S13; фаза S14 новых подписей не добавляла)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ подписи `act_undo` фазы S15)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон S13)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ подписи `act_undo` фазы S15)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S14 новых подписей не добавляла)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S14 подписей не добавляла; +1 `act_undo` — S15)");
             Check ((strings ?? "").Replace ("\r\n", "\n") == (strings ?? ""), "strings.xml — только LF");
         }
 

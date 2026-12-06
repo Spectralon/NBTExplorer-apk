@@ -63,19 +63,20 @@ namespace S13Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S14 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S15 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `MainActivity.cs` и
-        //      `NbtProbeLog.cs` правились фазой S14 (проводка сохранения состояния дерева и
-        //      формат `NBTE-STATE`); слой S13 (`NbtTreeMenuLogic.cs`) НЕ менялся ----
-        private const int MainActivityLines = 6218;
-        private const long MainActivityBytes = 383327L;
-        private const int ProbeLogLines = 895;
-        private const long ProbeLogBytes = 79546L;
+        //      `NbtProbeLog.cs` правились фазами S14/S15 (проводка сохранения состояния дерева,
+        //      формат `NBTE-STATE` и проводка undo + формат `NBTE-UNDO`); слой S13
+        //      (`NbtTreeMenuLogic.cs`) НЕ менялся ----
+        private const int MainActivityLines = 6568;
+        private const long MainActivityBytes = 408608L;
+        private const int ProbeLogLines = 955;
+        private const long ProbeLogBytes = 85131L;
         private const int MenuLines = 220;
         private const long MenuBytes = 13567L;
-        private const int StringsLines = 150;
-        private const long StringsBytes = 11571L;
-        private const int StringsRecords = 65;
+        private const int StringsLines = 158;
+        private const long StringsBytes = 12177L;
+        private const int StringsRecords = 66;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (whitelist `menu:` не вводился): эталон s12bprobe.
         private const int ScriptLines = 756;
@@ -108,8 +109,8 @@ namespace S13Probe
         private const int MenuCommentQuote = 10;   // цитаты кода модели и идентификаторы
 
         // число .cs в каталоге Android-проекта (NbtTreeMenuLogic.cs фазы S13 + NbtTreeStateLogic.cs
-        // фазы S14)
-        private const int ProjectCsFiles = 18;
+        // фазы S14 + NbtUndoLogic.cs фазы S15)
+        private const int ProjectCsFiles = 19;
 
         // ============================================================
         //  мини-раннер
