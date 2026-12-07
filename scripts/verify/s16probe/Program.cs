@@ -76,7 +76,7 @@ namespace S16Probe
         // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `MainActivity.cs`,
         //      `NbtProbeLog.cs`, `NbtTreeMenuLogic.cs` правились фазой S17 (пункт «Select all»
-        //      + collector + алфавит `items=`); `strings.xml` S17 НЕ менялся (эталон S16);
+        //      + collector + алфавит `items=`); `strings.xml` S18: +2 переключателя вида hex-диалога;
         //      `NbtJsonLogic.cs` — чистый слой фазы S16 (не менялся) ----
         private const int MainActivityLines = 6859;
         private const long MainActivityBytes = 431298L;
@@ -86,9 +86,9 @@ namespace S16Probe
         private const long MenuBytes = 18827L;
         private const int JsonLogicLines = 299;
         private const long JsonLogicBytes = 17106L;
-        private const int StringsLines = 166;
-        private const long StringsBytes = 12809L;
-        private const int StringsRecords = 67;
+        private const int StringsLines = 177;
+        private const long StringsBytes = 13772L;
+        private const int StringsRecords = 69;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `selectchildren` НЕ вводился — меню только интерактив):
         // эталон s15probe.
@@ -1601,11 +1601,11 @@ namespace S16Probe
             //      «Select children» в ресурсах ОТСУТСТВУЕТ (канон — чистый слой, как у S13) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S16)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S16)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (66 прежних + `act_json` фазы S16)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S18: 67 прежних + `hex_textview`/`hex_hexview`)");
             EqI (CountOccurrences (strings ?? "", "name=\"act_json\""), 1, "ключ `act_json` объявлен РОВНО один раз");
             Match jsonRecord = Regex.Match (strings ?? "", "<string\\s+name=\"act_json\">([^<]*)</string>");
             Check (jsonRecord.Success, "запись `act_json` разобрана из ресурсов");

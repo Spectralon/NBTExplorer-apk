@@ -1405,10 +1405,11 @@ namespace S11Probe
             EqI (CountOccurrences (scriptCode, "NbtProbeLog"), 0, "скриптовый слой ничего не печатает (печать — MainActivity)");
 
             // ---- (6) ресурсы: самой фазе S11a новых подписей НЕ потребовалось (кнопки фреймворковые);
-            //      67 = 61 прежняя + 2 кнопки перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 +
-            //      1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16 ----
-            EqI (CountOccurrences (stringsText, "<string"), 67,
-                 "в strings.xml 67 записей: S11a новых подписей не добавляла, рост — законные кнопки S12a-2, S12b-2, S13, S15 и S16 (`JSON`)")
+            //      69 = 61 прежняя + 2 кнопки перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 +
+            //      1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16 + 2 переключателя
+            //      вида hex-диалога S18 (`hex_textview`/`hex_hexview`) ----
+            EqI (CountOccurrences (stringsText, "<string"), 69,
+                 "в strings.xml 69 записей: S11a новых подписей не добавляла, рост — законные кнопки S12a-2, S12b-2, S13, S15, S16 (`JSON`) и переключатели вида hex-диалога S18")
             ;
             Check (!stringsText.Contains ("Unsaved"), "в strings.xml нет строк заголовка/сообщения подтверждения (канон живёт в NbtConfirmLogic)");
             EqI (CountOccurrences (hostCode, "Resource.String.act_"), 0,

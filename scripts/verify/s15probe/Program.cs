@@ -86,10 +86,10 @@ namespace S15Probe
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
 
-        // strings.xml — эталон ПОСЛЕ добавления подписи `act_json` фазы S16 (67 записей).
-        private const int StringsLines = 166;
-        private const long StringsBytes = 12809L;
-        private const int StringsRecords = 67;
+        // strings.xml — эталон ПОСЛЕ проводки S18 (69 записей: +2 переключателя вида hex-диалога).
+        private const int StringsLines = 177;
+        private const long StringsBytes = 13772L;
+        private const int StringsRecords = 69;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `undo:` не вводился): эталон s14probe.
         private const int ScriptLines = 756;
@@ -1123,11 +1123,11 @@ namespace S15Probe
             // ---- (7) strings.xml: подпись `act_undo` добавлена (66 записей) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ подписи act_undo)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ подписи act_undo)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (65 прежних + act_undo)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S18: 67 прежних + 2 переключателя)");
             EqI (CountOccurrences (strings ?? "", "name=\"act_undo\""), 1, "ключ `act_undo` объявлен РОВНО один раз");
             EqI (CountOccurrences (strings ?? "", ">Undo</string>"), 1,
                  "значение `Undo` встречается ровно один раз (дублей подписей нет)");

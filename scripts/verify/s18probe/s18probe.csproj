@@ -1,0 +1,94 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S18 (вне solution; в сборку продукта не входит): hex-диалог —
+    переключение Text View / Hex View (паритет десктопа `NBTExplorer\Windows\EditHex.cs`:
+    TabControl `Text View`/`Hex View`; канон `RawToText`/`TextToRaw` — `EditHex.cs:389-482`).
+
+    ПРАВКИ фазы S18 (только три файла продукта + этот зонд):
+      • `NBTExplorer.Android\NbtHexModel.cs` — новые статические `RawToText (byte[], int)` и
+        `TextToRaw (string, int)` — канон десктопа дословно (таблица elementsPerLine 16/8/4/2/1,
+        десятичные значения по типу размера sbyte/short/int/long через LE `BitConverter`,
+        разделитель — два пробела, перевод строки после каждого elementsPerLine-го элемента,
+        «хвост» неполного элемента пропускается; TextToRaw: whitespace-split, TryParse, LE,
+        НЕразобранное → нули своего размера — паритет десктопа);
+      • `NBTExplorer.Android\AndroidFormHost.cs` — `PromptHexEditor`: кнопка-переключатель
+        (label зависит от АКТИВНОГО вида: `hex_textview` = `Text view` ↔ `hex_hexview` =
+        `Hex view`) + многострочный `EditText` (Monospace); синхронизация hex→text = `RawToText`,
+        text→hex = `TextToRaw` → `doc.ReplaceAll`; в текстовом режиме hex-клавиатура СКРЫТА;
+        `AcceptHexEdit`: данные = raw АКТИВНОГО вида (text-режим: дополнительной валидации НЕТ);
+      • `Resources\values\strings.xml` — +2 записи (`hex_textview`, `hex_hexview`) после
+        hex-подписей; итого 69 записей.
+      • `NbtProbeLog.cs` НЕ трогался — новых форматов строк НЕТ; формат `NBTE-HEX` НЕ меняется
+        (сверяется эталонным печатателем и `HexRx`).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не
+    копии алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtHexModel.cs       — hex-слой S10a/S10b + RawToText/TextToRaw
+                                                          S18 (чистый, без Android-зависимостей);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs       — печататели NBTE-* (NBTE-HEX — прежний);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs     — whitelist `nbte-act` (AllKinds = 30,
+                                                          заморожен; S18 новых видов не вводил);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs      — слой S8 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs   — слой S11a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs     — слой S11b/S12a/S17 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs      — слой S12a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs     — слой S12b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs  — слой S13/S16/S17 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs — слой S14 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtUndoLogic.cs      — слой S15 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtJsonLogic.cs      — слой S16 (сверка).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники
+    собирает net8.0-консоль, и есть доказательство чистоты слоя (включая новые `RawToText`/
+    `TextToRaw`). Для `NbtProbeLog.cs` подставлена заглушка `Android.Util.Log` с ПЕРЕХВАТОМ
+    вывода (линкуется из s8probe, дубликат не создаётся), поэтому формат `NBTE-HEX` проверяется
+    НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) канон `RawToText`/`TextToRaw` — таблица per=1/2/4/8/иначе на
+    заданных байтах (дословные литералы, посчитанные вручную: разделители, переносы, десятичные
+    incl. отрицательных), round-trip RawToText→TextToRaw = исходные байты, «хвост» неполного
+    элемента пропускается; 2) `TextToRaw`: мусор → нули своего размера, пробелы/переносы/табы,
+    пустая строка/null → пустые байты, не-стандартный per → нули (паритет десктопного switch);
+    3) паритет с десктопным канон-примером (Pos: 3 integers — литералы из СЕМАНТИКИ EditHex.cs,
+    не из копии кода) + round-trip на фикстуре level.dat (копия); 4) дисциплина: переключатель
+    в `AndroidFormHost.cs` ИЗ ЗАМЕРА (подписи — только из ресурсов, литералов `Text view`/
+    `Hex view` в коде НЕТ), `strings.xml` 69 записей + обе подписи ПОСЛЕ hex-подписей
+    (`ttl_hex` < `hex_textview` < `hex_hexview`), новых литералов `NBTE-*` в правленых файлах
+    НЕТ, формат `NBTE-HEX` прежний (эталонный печататель + `HexRx`), размеры правленых файлов
+    ПО замеру, `.cs` в каталоге проекта = 20 (новый .cs НЕ добавлен); 5) sha256 `NBTModel.dll`
+    (модель не менялась) + csproj без пакетов; 6) побайтовая неизменность фикстур до/после.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s18work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s18probe</AssemblyName>
+    <RootNamespace>S18Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtHexModel.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtUndoLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtJsonLogic.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

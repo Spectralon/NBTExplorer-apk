@@ -122,6 +122,17 @@
   <string name="ttl_hex">Edit bytes</string>
 
   <!--
+    Подписи переключателя видов hex-диалога фазы S18 (паритет десктопа `EditHex.cs`: TabControl
+    `Text View`/`Hex View`). Кнопка-переключатель в `AndroidFormHost.PromptHexEditor` МЕНЯЕТ
+    label: при активном Hex view кнопка зовётся `Text view` (ресурс `hex_textview`), при активном
+    Text view — `Hex view` (ресурс `hex_hexview`); label зависит от АКТИВНОГО вида (показывает
+    вид, на который переключаемся). Контракт смока тот же: кнопка ищется в `uiautomator dump`
+    по атрибуту `text=`, поэтому подписи ресурсные и буквально сверяемые; значения строго ASCII.
+  -->
+  <string name="hex_textview">Text view</string>
+  <string name="hex_hexview">Hex view</string>
+
+  <!--
     Подписи перемещения тегов фазы S12a-2 (третий ряд панели действий: `Move up` `Move down`).
     Тексты задаются ЗДЕСЬ по тому же контракту смока, что у панелей S8/S9b (report.md §6): кнопка
     ищется в `uiautomator dump` по атрибуту text=, поэтому подпись обязана быть ресурсной и

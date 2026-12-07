@@ -25,7 +25,10 @@ namespace NBTExplorer.Android
     //      попадание касания в байт, прокрутка окна). Вся геометрия живёт ЗДЕСЬ, чтобы хит-тестинг
     //      и арифметика строки проверялись headless-зондом; `HexView` рисует и только транслирует
     //      касания/клавиши в вызовы `HexLayout`/`HexDocument`;
-    //   5) ФАЗА S10b: `FormatStatus` — статусная строка диалога (смоук-контракт по составу полей).
+    //   5) ФАЗА S10b: `FormatStatus` — статусная строка диалога (смоук-контракт по составу полей);
+    //   6) ФАЗА S18: `RawToText`/`TextToRaw` — десятичное текстовое представление элементов
+    //      массивного тега (паритет десктопа `EditHex.cs:389-482`: переключение Text View /
+    //      Hex View в hex-диалоге `AndroidFormHost.PromptHexEditor`).
     //
     // ВСЕ ВЫЧИСЛЕНИЯ детерминированы: форматирование идёт через CultureInfo.InvariantCulture, культура
     // процесса на результат не влияет.
@@ -155,6 +158,152 @@ namespace NBTExplorer.Android
                 return true;
 
             return (byteCount % per) == 0;
+        }
+
+        // ============================================================
+        //  1b. Текстовое представление элементов массива (фаза S18)
+        // ============================================================
+        //
+        // Канон десктопа `NBTExplorer\Windows\EditHex.cs:389-482` (форма `HexEditor` = TabControl
+        // с вкладками `Text View`/`Hex View`): десятичное представление элемента по размеру
+        // (sbyte/short/int/long, LE через `BitConverter`), по 16/8/4/2/1 элементу в строке в
+        // зависимости от размера, разделитель — ДВА пробела, перевод строки после каждого
+        // elementsPerLine-го элемента; «хвост» неполного элемента пропускается. `TextToRaw` —
+        // обратное преобразование: split по пробельным символам, TryParse по размеру, LE-байты;
+        // НЕразобранный элемент → НУЛИ своего размера (молча — паритет десктопа).
+        //
+        // ДЕВИЦИИ ОТ ДЕСКТОПА (зафиксированы):
+        //   • перевод строки — '\n' (десктопный `AppendLine` = `Environment.NewLine`): то же
+        //     соглашение, что у `FormatHex` этого файла; `TextToRaw` разбивает по пробельным
+        //     символам, поэтому round-trip от выбора перевода строки не зависит;
+        //   • форматирование/разбор — `CultureInfo.InvariantCulture` (правило файла:
+        //     детерминированность от культуры); для целых десятичных значений результат тот же,
+        //     что у десктопной текущей культуры;
+        //   • `bytesPerElem <= 0` нормализуется в 1 (`NormalizeElementSize`, правило S8):
+        //     десктоп не нормализует, но обработчик Android всегда передаёт нормализованный
+        //     размер (`EditByteArrayHandler` → `NormalizeElementSize`), а на входе зонда
+        //     нормализация защищает от деления на ноль.
+
+        // Таблица элементов в строке для `RawToText` (`EditHex.cs:391-397`): 1→16, 2→8, 4→4,
+        // 8→2, иначе→1.
+        private static int ElementsPerLine (int bytesPerElem)
+        {
+            switch (bytesPerElem) {
+                case 1:
+                    return 16;
+
+                case 2:
+                    return 8;
+
+                case 4:
+                    return 4;
+
+                case 8:
+                    return 2;
+
+                default:
+                    return 1;
+            }
+        }
+
+        // Канонический десятичный текст документа (`EditHex.cs:389-433`): элементы — десятичные
+        // значения по размеру (sbyte/short/int/long, LE), разделитель — два пробела, перевод
+        // строки после каждого elementsPerLine-го элемента; остаток меньше `bytesPerElem` байт
+        // ПРОПУСКАЕТСЯ (десктопный `break`). Нестандартный `per` (не 1/2/4/8): elementsPerLine = 1,
+        // значение НЕ печатается (десктопный switch таких случаев не имеет — паритет: элемент даёт
+        // пустой токен, разделители остаются). Пустой/null массив → пустая строка.
+        public static string RawToText (byte[] data, int bytesPerElem)
+        {
+            if (data == null || data.Length == 0)
+                return "";
+
+            int per = NormalizeElementSize (bytesPerElem);
+            int elementsPerLine = ElementsPerLine (per);
+            StringBuilder builder = new StringBuilder ();
+
+            for (int i = 0; i < data.Length; i += per) {
+                if (data.Length - i < per)
+                    break;
+
+                switch (per) {
+                    case 1:
+                        builder.Append (((sbyte) data[i]).ToString (CultureInfo.InvariantCulture));
+                        break;
+
+                    case 2:
+                        builder.Append (BitConverter.ToInt16 (data, i).ToString (CultureInfo.InvariantCulture));
+                        break;
+
+                    case 4:
+                        builder.Append (BitConverter.ToInt32 (data, i).ToString (CultureInfo.InvariantCulture));
+                        break;
+
+                    case 8:
+                        builder.Append (BitConverter.ToInt64 (data, i).ToString (CultureInfo.InvariantCulture));
+                        break;
+                }
+
+                if ((i / per) % elementsPerLine == elementsPerLine - 1)
+                    builder.Append ('\n');
+                else
+                    builder.Append ("  ");
+            }
+
+            return builder.ToString ();
+        }
+
+        // Обратное преобразование (`EditHex.cs:440-482`): split по пробельным символам
+        // (`Split (null, RemoveEmptyEntries)` — тот же вызов, что у десктопа), TryParse по размеру,
+        // LE-байты через `BitConverter.GetBytes`; НЕразобранный элемент → НУЛИ своего размера
+        // (молча — паритет десктопа). Пустая строка/null → пустой массив байт. Длина результата
+        // ВСЕГДА кратна `bytesPerElem` (поэтому у текстового пути нет отказа кратности —
+        // паритет десктопа). Нестандартный `per` (не 1/2/4/8): значения не разбираются — все
+        // элементы остаются нулями (паритет десктопного switch).
+        public static byte[] TextToRaw (string text, int bytesPerElem)
+        {
+            int per = NormalizeElementSize (bytesPerElem);
+            // `null as char[]` — тот же вызов, что у десктопа (`EditHex.cs:442`), и он же снимает
+            // неоднозначность с `Split (string?, …)` в net8.0
+            string[] items = (text ?? "").Split (null as char[], StringSplitOptions.RemoveEmptyEntries);
+            byte[] data = new byte[per * items.Length];
+
+            for (int i = 0; i < items.Length; i++) {
+                int index = i * per;
+
+                switch (per) {
+                    case 1:
+                        sbyte val1;
+                        if (sbyte.TryParse (items[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out val1))
+                            data[index] = (byte) val1;
+                        break;
+
+                    case 2:
+                        short val2;
+                        if (short.TryParse (items[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out val2)) {
+                            byte[] buffer = BitConverter.GetBytes (val2);
+                            Array.Copy (buffer, 0, data, index, 2);
+                        }
+                        break;
+
+                    case 4:
+                        int val4;
+                        if (int.TryParse (items[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out val4)) {
+                            byte[] buffer = BitConverter.GetBytes (val4);
+                            Array.Copy (buffer, 0, data, index, 4);
+                        }
+                        break;
+
+                    case 8:
+                        long val8;
+                        if (long.TryParse (items[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out val8)) {
+                            byte[] buffer = BitConverter.GetBytes (val8);
+                            Array.Copy (buffer, 0, data, index, 8);
+                        }
+                        break;
+                }
+            }
+
+            return data;
         }
 
         // ============================================================

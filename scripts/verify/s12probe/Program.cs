@@ -1980,8 +1980,8 @@ namespace S12Probe
             Check (stringsText != null, "strings.xml прочитан");
 
             // ---- эталон записи и новые ключи ----
-            EqI (CountOccurrences (stringsText, "<string"), 67,
-                 "в strings.xml ровно 67 записей: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 + 1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16")
+            EqI (CountOccurrences (stringsText, "<string"), 69,
+                 "в strings.xml ровно 69 записей: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 + 1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16 + 2 переключателя вида hex-диалога S18")
             ;
             EqI (CountOccurrences (stringsText, "name=\"act_move_up\""), 1, "ключ `act_move_up` объявлен РОВНО один раз");
             EqI (CountOccurrences (stringsText, "name=\"act_move_down\""), 1, "ключ `act_move_down` объявлен РОВНО один раз");

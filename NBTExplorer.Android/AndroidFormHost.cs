@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using Android.App;
 using Android.Content;
+using Android.Graphics;
 using Android.OS;
 using Android.Text;
 using Android.Util;
@@ -876,6 +877,19 @@ namespace NBTExplorer.Android
         // `Gate` + `RunOnUiThread` + guard `IsOnUiThread` + `Abandon()`): рабочий поток стоит на
         // гейте, UI-поток крутит Looper и обрабатывает тапы по сетке и кнопкам.
         //
+        // ФАЗА S18 — ПЕРЕКЛЮЧАТЕЛЬ Text View / Hex View (паритет десктопа `EditHex.cs`: форма
+        // `HexEditor` = TabControl с вкладками `Text View` (TabIndex 1) и `Hex View` (TabIndex 0)):
+        // кнопка-переключатель с меняющимся label (`hex_textview` = `Text view` ↔ `hex_hexview` =
+        // `Hex view`; label = вид, на который ПЕРЕКЛЮЧАЕМСЯ, т.е. зависит от АКТИВНОГО вида) и
+        // второй вид — многострочный `EditText` (Monospace). Синхронизация при переключении:
+        // hex→text = `NbtHexModel.RawToText` (байты текущего doc); text→hex =
+        // `NbtHexModel.TextToRaw` (текст EditText) → `doc.ReplaceAll` (каретка в конец — та же
+        // семантика, что у текстового пути S8). В текстовом режиме hex-клавиатура СКРЫТА (она
+        // act-on-hex); в hex-режиме текстовый EditText скрыт. `OK`/`AcceptHexEdit`: данные = raw
+        // АКТИВНОГО вида (text-режим: `TextToRaw` текста; дополнительной валидации НЕТ — паритет
+        // десктопа: не разобранное → нули своего размера). Формат печатаемой HEX-строки лога НЕ
+        // меняется (печататель — по-прежнему `NbtProbeLog`, S18 новых форматов строк не вводила).
+        //
         // СОСТОЯНИЕ ПРАВКИ — ОДИН ОБЪЕКТ: `NbtHexModel.HexDocument`, переданный из делегата. Диалог
         // ничего не «возвращает текстом»; `HexView` мутирует документ с UI-потока, а рабочий поток
         // читает его только после снятия гейта (`Accept`/`Cancel` пишут исход под `lock (g)` и затем
@@ -890,6 +904,11 @@ namespace NBTExplorer.Android
             // переменные, поэтому вне build() они обязаны остаться непрочитанными
             TextView status = null;
             HexView view = null;
+            EditText textView = null;          // S18: Text view (десктопный TabControl `Text View`)
+            ScrollView textScroll = null;      // S18: контейнер Text view (скролл)
+            Button toggle = null;              // S18: переключатель видов
+            LinearLayout keyboard = null;      // S18: hex-клавиатура (ряд навигации + ряды разрядов)
+            bool textMode = false;             // S18: активный вид (false = Hex view)
 
             Gate g = new Gate ();
             g.Title = title;
@@ -906,6 +925,60 @@ namespace NBTExplorer.Android
                 view.StateChanged += delegate { status.Text = NbtHexModel.FormatStatus (doc); };
                 status.Text = NbtHexModel.FormatStatus (doc);
 
+                // S18: Text view — многострочный `EditText` с Monospace (паритет десктопной
+                // вкладок `Text View`); канонический текст заполняется при переключении hex→text,
+                // начальное состояние — активен Hex view (видим `HexView`, клавиатура видна).
+                textView = new EditText (_owner);
+                textView.InputType = InputMultiline;
+                textView.Typeface = Typeface.Monospace;
+                textView.SetTextSize (ComplexUnitType.Sp, 12f);
+                textView.Gravity = GravityFlags.Top | GravityFlags.Start;
+                textView.Visibility = ViewStates.Gone;
+
+                // S18: переключатель видов — компактный стиль `MakeHexButton` (11 sp, `SetMinWidth
+                // (0)`, отступ 2 dp), label = вид, на который переключаемся: при активном Hex view
+                // кнопка зовётся `Text view`, при активном Text view — `Hex view` (контракт
+                // смоука `text=`; подписи — ресурсы `hex_textview`/`hex_hexview`).
+                toggle = new Button (_owner);
+                toggle.Text = _owner.GetString (Resource.String.hex_textview);
+                toggle.SetTextSize (ComplexUnitType.Sp, 11f);
+                toggle.SetSingleLine (true);
+                toggle.SetMinWidth (0);
+                toggle.SetPadding (2 * _dp, toggle.PaddingTop, 2 * _dp, toggle.PaddingBottom);
+                toggle.Click += delegate {
+                    textMode = !textMode;
+
+                    if (textMode) {
+                        // hex→text: канонический десятичный текст из байтов ТЕКУЩЕГО документа
+                        textView.Text = NbtHexModel.RawToText (doc.ToArray (), doc.BytesPerElement);
+                        toggle.Text = _owner.GetString (Resource.String.hex_hexview);
+                    } else {
+                        // text→hex: разбор текста; не разобранное → нули своего размера (паритет
+                        // десктопа); `ReplaceAll` ставит каретку в конец результата — та же
+                        // семантика, что у текстового пути S8 (`caret=` у HEX-строки честный)
+                        doc.ReplaceAll (NbtHexModel.TextToRaw (textView.Text, doc.BytesPerElement));
+                        toggle.Text = _owner.GetString (Resource.String.hex_textview);
+                        status.Text = NbtHexModel.FormatStatus (doc);
+                        view.Invalidate ();
+                    }
+
+                    // В текстовом режиме hex-клавиатура СКРЫТА (она act-on-hex); в hex-режиме
+                    // текстовый EditText скрыт. ВАЖНО (смоук-баг S18): переключатьvidимость САМОГО
+                    // `textView` — его начальное состояние Gone (L936), а видимости родителя
+                    // `textScroll` недостаточно: GONE-ребёнок внутри видимого контейнера не рисуется
+                    // и не попадает в `uiautomator dump`.
+                    view.Visibility = textMode ? ViewStates.Gone : ViewStates.Visible;
+                    textView.Visibility = textMode ? ViewStates.Visible : ViewStates.Gone;
+                    textScroll.Visibility = textMode ? ViewStates.Visible : ViewStates.Gone;
+                    keyboard.Visibility = textMode ? ViewStates.Gone : ViewStates.Visible;
+
+                    // РЕШЕНИЕ (S18): в текстовом режиме статусная строка hex-вида СКРЫТА —
+                    // `len/per/caret/row/col/sel/mode` есть состояние Hex view, в текстовом режиме
+                    // эти поля бессмысленны. Формат HEX-строки лога при этом НЕ меняется: печататель
+                    // всегда берёт фактические значения документа на момент закрытия формы.
+                    status.Visibility = textMode ? ViewStates.Gone : ViewStates.Visible;
+                };
+
                 LinearLayout column = new LinearLayout (_owner);
                 column.Orientation = Orientation.Vertical;
                 column.SetPadding (16 * _dp, 6 * _dp, 16 * _dp, 6 * _dp);
@@ -913,14 +986,37 @@ namespace NBTExplorer.Android
                 column.AddView (status, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
                                                                       ViewGroup.LayoutParams.WrapContent));
 
+                column.AddView (toggle, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                      ViewGroup.LayoutParams.WrapContent));
+
                 // ВЫСОТА СОБСТВЕННОГО View — ЯВНАЯ: wrap_content внутри панели AlertDialog даёт
                 // нулевую высоту (тот же класс ловушки, что у ListView в MainActivity.EditorListHeight),
                 // и сетка байт исчезает вместе с хит-тестом тапов.
-                column.AddView (view, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
-                                                                   HexViewHeightPx (view)));
+                int bodyHeight = HexViewHeightPx (view);
 
-                AddHexNavigationRow (column, view);
-                AddHexDigitRows (column, view);
+                column.AddView (view, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                     bodyHeight));
+
+                // S18: Text view в `ScrollView` той же высоты, что и сетка Hex view (wrap_content
+                // внутри панели AlertDialog — та же ловушка нулевой высоты).
+                textScroll = new ScrollView (_owner);
+                textView.LayoutParameters = new ViewGroup.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                        ViewGroup.LayoutParams.WrapContent);
+                textScroll.AddView (textView);
+                textScroll.Visibility = ViewStates.Gone;
+                column.AddView (textScroll, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                           bodyHeight));
+
+                // S18: hex-клавиатура — ОТДЕЛЬНЫЙ контейнер (ряд навигации + два ряда разрядов):
+                // в текстовом режиме скрывается ЦЕЛИКОМ одним вызовом.
+                keyboard = new LinearLayout (_owner);
+                keyboard.Orientation = Orientation.Vertical;
+
+                AddHexNavigationRow (keyboard, view);
+                AddHexDigitRows (keyboard, view);
+
+                column.AddView (keyboard, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.MatchParent,
+                                                                        ViewGroup.LayoutParams.WrapContent));
 
                 AlertDialog.Builder builder = new AlertDialog.Builder (_owner);
 
@@ -932,7 +1028,7 @@ namespace NBTExplorer.Android
 
                 builder.SetView (column);
                 builder.SetNegativeButton (ButtonCancel, delegate { Cancel (g); });
-                builder.SetPositiveButton (ButtonOk, delegate { AcceptHexEdit (g, doc, status); });
+                builder.SetPositiveButton (ButtonOk, delegate { AcceptHexEdit (g, doc, status, textView, textMode); });
                 builder.SetOnCancelListener (new CancelWatcher (g));
                 builder.SetOnDismissListener (new DismissWatcher (g));
 
@@ -953,7 +1049,7 @@ namespace NBTExplorer.Android
                         return;
                     }
 
-                    ok.Click += delegate { AcceptHexEdit (g, doc, status); };
+                    ok.Click += delegate { AcceptHexEdit (g, doc, status, textView, textMode); };
                 };
 
                 return builder;
@@ -966,13 +1062,25 @@ namespace NBTExplorer.Android
             return outcome >= 0;
         }
 
-        // OK в hex-диалоге: валидация кратности РАЗМЕРУ ЭЛЕМЕНТА выполняется ДО присваивания, на
+        // OK в hex-диалоге (фаза S18: данные = raw АКТИВНОГО вида).
+        // Hex view: валидация кратности РАЗМЕРУ ЭЛЕМЕНТА выполняется ДО присваивания, на
         // UI-потоке. При отказе — в статусный TextView РОВНО текст `NbtHexModel.HexSizeError`,
         // заметка Toast'ом, диалог НЕ закрывается, `data.Data` не присваивается (повтор разрешён:
-        // так же ведёт себя десктопная форма). При успехе — гейт снимается, и рабочий поток заберёт
-        // `doc.ToArray ()`.
-        private void AcceptHexEdit (Gate g, NbtHexModel.HexDocument doc, TextView status)
+        // так же ведёт себя десктопная форма).
+        // Text view: ДОПОЛНИТЕЛЬНОЙ валидации НЕТ — паритет десктопа (`EditHex.cs`: не разобранное
+        // → нули своего размера, молча); `TextToRaw` всегда возвращает буфер, кратный размеру
+        // элемента, поэтому документ заменяется разобранными байтами и гейт снимается.
+        // При успехе — гейт снимается, и рабочий поток заберёт `doc.ToArray ()`.
+        private void AcceptHexEdit (Gate g, NbtHexModel.HexDocument doc, TextView status, EditText textView, bool textMode)
         {
+            if (textMode) {
+                // S18: данные — raw текстового вида (текст EditText на момент нажатия OK)
+                doc.ReplaceAll (NbtHexModel.TextToRaw (textView == null ? "" : textView.Text,
+                                                       doc.BytesPerElement));
+                Accept (g, null, null);
+                return;
+            }
+
             if (NbtHexModel.ValidateElementSize (doc.Length, doc.BytesPerElement)) {
                 if (status != null)
                     status.Text = NbtHexModel.FormatStatus (doc);

@@ -55,7 +55,7 @@ namespace S17Probe
         //      любое незаметное добавление в эти файлы сломает сверку). Правлены фазами S17:
         //      `NbtTreeMenuLogic.cs` (+ SelectAll), `NbtBatchLogic.cs` (+ collector),
         //      `NbtProbeLog.cs` (алфавит `items=` +selectall), `MainActivity.cs` (проводка).
-        //      `strings.xml` НЕ менялся (тексты пунктов — литералы чистого слоя);
+        //      `strings.xml` S18: +2 переключателя вида hex-диалога (тексты пунктов меню — литералы чистого слоя);
         //      `NbtEditScript.cs` ЗАМОРОЖЕН (вид `selectall` НЕ вводился) ----
         private const int MainActivityLines = 6859;
         private const long MainActivityBytes = 431298L;
@@ -65,9 +65,9 @@ namespace S17Probe
         private const long BatchBytes = 44352L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
-        private const int StringsLines = 166;
-        private const long StringsBytes = 12809L;
-        private const int StringsRecords = 67;
+        private const int StringsLines = 177;
+        private const long StringsBytes = 13772L;
+        private const int StringsRecords = 69;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `selectall` НЕ вводился — меню только интерактив):
         // эталон s15probe/s16probe.
@@ -995,11 +995,11 @@ namespace S17Probe
             // ---- (6) strings.xml НЕ менялся (тексты пунктов — литералы чистого слоя) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон S16 — S17 файл НЕ трогал)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон S16 — не менялся)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S17 не добавлял)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S17 не добавлял; +2 переключателя S18)");
             EqI (CountOccurrences (strings ?? "", ">Select all<"), 0,
                  "значение диалога `Select all` в strings.xml ОТСУТСТВУЕТ (канон — NbtTreeMenuLogic.ItemText)");
             EqI (CountOccurrences (strings ?? "", ">Select children<"), 0,

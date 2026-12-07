@@ -71,10 +71,10 @@ namespace S14Probe
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
 
-        // strings.xml в фазе S14 НЕ менялся; S15 добавила `act_undo` (66), S16 — `act_json` (67).
-        private const int StringsLines = 166;
-        private const long StringsBytes = 12809L;
-        private const int StringsRecords = 67;
+        // strings.xml в фазе S14 НЕ менялся; S15 `act_undo` (66), S16 `act_json` (67), S18 — 2 переключателя hex-диалога (69).
+        private const int StringsLines = 177;
+        private const long StringsBytes = 13772L;
+        private const int StringsRecords = 69;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `state:` не вводился): эталон s13probe.
         private const int ScriptLines = 756;
@@ -1063,11 +1063,11 @@ namespace S14Probe
             // ---- (7) strings.xml: НЕ менялся в фазе S14 (кнопок нет, подписи не нужны) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ подписи `act_undo` фазы S15)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ подписи `act_undo` фазы S15)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S14 подписей не добавляла; +1 `act_undo` — S15)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S14 подписей не добавляла; рост — S15/S16/S18)");
             Check ((strings ?? "").Replace ("\r\n", "\n") == (strings ?? ""), "strings.xml — только LF");
         }
 

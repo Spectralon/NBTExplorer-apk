@@ -84,11 +84,11 @@ namespace S12BProbe
         private const int ClearCommentQuote = 9;    // цитаты кода модели и идентификаторы
 
         // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S17 («Select all»; проводки
-        //      S12b-2/S13/S14/S15/S16 сохранены; значения ИЗМЕРЕНЫ; strings.xml S17 НЕ трогал) ----
+        //      S12b-2/S13/S14/S15/S16/S18 сохранены; значения ИЗМЕРЕНЫ; strings.xml S18: +2 переключателя вида hex-диалога) ----
         private const int MainActivityLines = 6859;
         private const long MainActivityBytes = 431298L;
-        private const int StringsLines = 166;
-        private const long StringsBytes = 12809L;
+        private const int StringsLines = 177;
+        private const long StringsBytes = 13772L;
 
         // ---- модель: эталоны текстовых размеров (не правятся) ----
         private const int TagListDataNodeLines = 135;
@@ -1982,8 +1982,8 @@ namespace S12BProbe
 
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S13; подпись `Menu` добавлена фазой S13)");
-            EqI (LinesOf (strings ?? "").Length, StringsLines + 1, "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S13)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18: +2 переключателя вида hex-диалога)");
+            EqI (LinesOf (strings ?? "").Length, StringsLines + 1, "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
             Check (strings != null && strings.Contains ("Move up") && strings.Contains ("Move down"),
                    "прежние подписи S12a в ресурсах на месте");
             Check (strings != null && strings.Contains ("Clear list"),

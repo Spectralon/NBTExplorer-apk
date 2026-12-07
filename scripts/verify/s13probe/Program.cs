@@ -75,16 +75,16 @@ namespace S13Probe
         //      форматы `NBTE-STATE`/`NBTE-UNDO`/`NBTE-JSON`, кнопка `JSON`, пункт меню
         //      «Select children» и пункт «Select all»); слой S13 (`NbtTreeMenuLogic.cs`)
         //      РАСШИРЕН фазами S16/S17 пунктами `SelectChildren`/`SelectAll` (8 членов enum,
-        //      токены `selectchildren`/`selectall`); `strings.xml` S17 НЕ менялся ----
+        //      токены `selectchildren`/`selectall`); `strings.xml` S18: +2 переключателя вида hex-диалога ----
         private const int MainActivityLines = 6859;
         private const long MainActivityBytes = 431298L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
         private const int MenuLines = 275;
         private const long MenuBytes = 18827L;
-        private const int StringsLines = 166;
-        private const long StringsBytes = 12809L;
-        private const int StringsRecords = 67;
+        private const int StringsLines = 177;
+        private const long StringsBytes = 13772L;
+        private const int StringsRecords = 69;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (whitelist `menu:` не вводился): эталон s12bprobe.
         private const int ScriptLines = 756;
@@ -1057,11 +1057,11 @@ namespace S13Probe
             // ---- (7) strings.xml: подпись `Menu` добавлена, тексты пунктов диалога — ОТСУТСТВУЮТ ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S16)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S16)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (66 прежних + `act_json` фазы S16)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S18: 67 прежних + `hex_textview`/`hex_hexview`)");
             EqI (CountOccurrences (strings ?? "", "name=\"act_menu\""), 1, "ключ `act_menu` объявлен РОВНО один раз");
             Match menuRecord = Regex.Match (strings ?? "", "<string\\s+name=\"act_menu\">([^<]*)</string>");
             Check (menuRecord.Success, "запись `act_menu` разобрана из ресурсов");
