@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S21 (вне solution; в сборку продукта не входит): поддержка
+    `examples/level.dat` — MC PE нового поколения (little-endian NBT).
+
+    ПРАВКИ фазы S21 (модель; Android-проект НЕ тронут — проводка не потребовалась):
+      • `NBTModel\Data\NbtLittleEndianReader.cs` — НОВЫЙ файл: LE-ридер (канон формата
+        зафиксирован в комментариях файла и в журнале `.tmp\s12b-status.txt` блок S21
+        шаг 1: заголовок 8 B = u32 LE 10 + u32 LE размер payload; payload LE-разбором
+        до EOF; строгие границы; недвусмысленный детект — успех только при полном разборе);
+      • `NBTModel\Data\Nodes\NbtFileDataNode.cs` — детект формата `ReadDocumentTree`
+        (единая точка `TryCreateFrom` + `ExpandCore`): (а) standard BE (gzip → none);
+        (б) BE невалиден/пуст → LE-попытка; иначе — как прежде. SAVE = standard BE NBT
+        (девиация S21, зафиксирована в комментариях `SaveCore` и `ReadDocumentTree`);
+      • vendored-ядро Substrate (`NbtTree.cs`, `NBTFile.cs`) НЕ тронуто (sha256 ниже);
+      • `NbtProbeLog.cs`, `strings.xml`, `MainActivity.cs`, `FileBrowser.cs`,
+        `NbtEditScript.cs` НЕ менялись (новых форматов строк НЕТ — LE-открывается
+        существующим путём `NbtFileDataNode.TryCreateFrom`);
+      • `Tests\NBTModel.Tests\LittleEndianLevelTests.cs` — НОВЫЙ тест-класс (6 тестов);
+        фикстуры `Tests\Fixtures` НЕ менялись (25 файлов — examples/level.dat взят из
+        RepoRoot в копию .tmp; девиация зафиксирована в журнале S21 шаг 0).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы напрямую через <Compile Include> (ловушка «проверяется
+    копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtJsonLogic.cs — чистый слой JSON-экспорта (S16):
+        проверка «JSON-экспорт LE-дерева работает» (спека S21, часть A п.3) ТЕМ ЖЕ
+        исходником, что собирается в APK (нет Android-зависимостей — net8.0-зонд);
+      ..\s8probe\LogStub.cs — НЕ требуется (NbtJsonLogic не печатает логи).
+    Модель — ProjectReference `NBTModel.csproj` (оба TFM собираются solution-сборкой).
+
+    Покрывается (секции): 1) LE-канон на КОПИИ examples/level.dat: заголовок (u32 LE 10 +
+    u32 LE 3029; 8 + 3029 = 3037 = fileLength), полный разбор до EOF, key facts из журнала
+    (116 top-level ключей; разбивка BYTE 65/INT 33/LONG 5/FLOAT 2/STRING 6/LIST 2/
+    COMPOUND 3; Difficulty = TAG_Int 2; LevelName = «Мой мир»; lastOpenedWithVersion =
+    [1,26,44,3,0]; abilities/experiments/world_policies = 16/2/0; DataVersion отсутствует);
+    2) детект-логика: BE-фикстура НЕ детектится как LE (гейт заголовка); LE-файл НЕ
+    детектится как BE-успех (BE-разбор → пустой root); BE-фикстура моделью открывается
+    как прежде (Data = 36); строгость ридера (обрезка/хвост/мусор/пустой/битый name-len/
+    не-compound root → null; минимальный валидный LE → успех);
+    3) round-trip tree equality: канонический дамп дерева LE-ридера == дамп дерева модели
+    (116 детей) == повторное открытие; JSON-экспорт LE-дерева (NbtJsonLogic): 116 свойств,
+    Difficulty = 2, LevelName = «Мой мир»;
+    4) дисциплина: reader-место (NBTModel\Data, комментарий-канон, Save-девиация),
+    Substrate sha256 НЕ изменился, «LittleEndian» в Substrate\Source = 0 вхождений,
+    эталоны размеров нетронутых Android-файлов ПО замеру S20, FIXTURES.md 25/174645,
+    csproj без <PackageReference>;
+    5) артефакты: sha256/размер NBTModel.dll Release/Debug = эталон S21 (модель ИЗМЕНЕНА
+    фазой S21 — прежние эталоны report.md §5 заменены по правилу «всплывёт эталон —
+    обнови по замеру»); фикстуры и examples/level.dat побайтово целы ДО/ПОСЛЕ прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s21work\run; sha256 исходников сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s21probe</AssemblyName>
+    <RootNamespace>S21Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtJsonLogic.cs" />
+    <!-- Program.cs подхватывается SDK по умолчанию (каталог зонда). -->
+  </ItemGroup>
+
+</Project>

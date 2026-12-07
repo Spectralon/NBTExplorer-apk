@@ -55,10 +55,10 @@ namespace S20Probe
         // ---- ЭТАЛОН артефактов модели (report.md §5): модель НЕ правится ----
         private const string ModelReleaseRel = "NBTModel\\bin\\Release\\net8.0\\NBTModel.dll";
         private const string ModelDebugRel = "NBTModel\\bin\\Debug\\net8.0\\NBTModel.dll";
-        private const string ModelReleaseSha = "21000CFF9CC47FFF5EBFE815BB2BD78D96041A5B953036C97A3F5D3CF06E6DB7";
-        private const string ModelDebugSha = "864576593969BC123A5E017F82FB3654E21941798FBA01C189CD35BCDE0F1A59";
-        private const long ModelReleaseSize = 61440L;
-        private const long ModelDebugSize = 70144L;
+        private const string ModelReleaseSha = "BBEBC5D8D555BD0F110AFB8852CBFBAD0A67B9FC379DA9C3A8CC3035A95B46F2";
+        private const string ModelDebugSha = "25B3501E3E94073C9E26BD7A3CC33A4E56D1BE3EAEEBD9706C398C11CA435D2C";
+        private const long ModelReleaseSize = 65024L;
+        private const long ModelDebugSize = 74240L;
 
         // ---- ЭТАЛОНЫ размеров ПРАВЛЕННЫХ фазой S20 файлов (значения ИЗМЕРЕНЫ на этой
         //      сборке; любое незаметное добавление в эти файлы сломает сверку). Правлены:
@@ -587,14 +587,14 @@ namespace S20Probe
 
         private static void BuildArtifactChecks ()
         {
-            Console.WriteLine ("--- 5. sha256 NBTModel.dll (модель не менялась; эталон report.md §5) ---");
+            Console.WriteLine ("--- 5. sha256 NBTModel.dll (эталон S21) ---");
 
             string releasePath = RepoPath (ModelReleaseRel);
             string debugPath = RepoPath (ModelDebugRel);
 
-            EqL (SizeOf (releasePath), ModelReleaseSize, "NBTModel.dll (net8.0 Release): размер 61440 B");
+            EqL (SizeOf (releasePath), ModelReleaseSize, "NBTModel.dll (net8.0 Release): размер 65024 B");
             EqS (Sha256 (releasePath), ModelReleaseSha, "NBTModel.dll (net8.0 Release): sha256 = эталон report.md §5");
-            EqL (SizeOf (debugPath), ModelDebugSize, "NBTModel.dll (net8.0 Debug): размер 70144 B");
+            EqL (SizeOf (debugPath), ModelDebugSize, "NBTModel.dll (net8.0 Debug): размер 74240 B");
             EqS (Sha256 (debugPath), ModelDebugSha, "NBTModel.dll (net8.0 Debug): sha256 = эталон report.md §5");
 
             string modelCsproj = ReadSource ("NBTModel\\NBTModel.csproj");

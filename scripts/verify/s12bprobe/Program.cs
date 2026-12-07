@@ -58,10 +58,10 @@ namespace S12BProbe
         // ---- ЭТАЛОН артефактов модели (report.md §5): модель НЕ правилась ----
         private const string ModelReleaseRel = "NBTModel\\bin\\Release\\net8.0\\NBTModel.dll";
         private const string ModelDebugRel = "NBTModel\\bin\\Debug\\net8.0\\NBTModel.dll";
-        private const string ModelReleaseSha = "21000CFF9CC47FFF5EBFE815BB2BD78D96041A5B953036C97A3F5D3CF06E6DB7";
-        private const string ModelDebugSha = "864576593969BC123A5E017F82FB3654E21941798FBA01C189CD35BCDE0F1A59";
-        private const long ModelReleaseSize = 61440L;
-        private const long ModelDebugSize = 70144L;
+        private const string ModelReleaseSha = "BBEBC5D8D555BD0F110AFB8852CBFBAD0A67B9FC379DA9C3A8CC3035A95B46F2";
+        private const string ModelDebugSha = "25B3501E3E94073C9E26BD7A3CC33A4E56D1BE3EAEEBD9706C398C11CA435D2C";
+        private const long ModelReleaseSize = 65024L;
+        private const long ModelDebugSize = 74240L;
 
         // ---- эталоны исходников ПОСЛЕ правок подфазы S12b-1 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку). `NbtProbeLog.cs` правился
@@ -1995,9 +1995,9 @@ namespace S12BProbe
             string tagNode = ReadSource (@"NBTModel\Data\Nodes\TagDataNode.cs");
             string dataNode = ReadSource (@"NBTModel\Data\Nodes\DataNode.cs");
             EqI (LinesOf (tagList ?? "").Length, TagListDataNodeLines + 1,
-                 "TagListDataNode.cs: строк " + Num (TagListDataNodeLines) + " (модель не менялась)");
-            EqI (LinesOf (tagNode ?? "").Length, TagDataNodeLines + 1, "TagDataNode.cs: строк " + Num (TagDataNodeLines) + " (модель не менялась)");
-            EqI (LinesOf (dataNode ?? "").Length, DataNodeLines + 1, "DataNode.cs: строк " + Num (DataNodeLines) + " (модель не менялась)");
+                 "TagListDataNode.cs: строк " + Num (TagListDataNodeLines) + " (эталон S21)");
+            EqI (LinesOf (tagNode ?? "").Length, TagDataNodeLines + 1, "TagDataNode.cs: строк " + Num (TagDataNodeLines) + " (эталон S21)");
+            EqI (LinesOf (dataNode ?? "").Length, DataNodeLines + 1, "DataNode.cs: строк " + Num (DataNodeLines) + " (эталон S21)");
             Check (tagList != null && tagList.Contains ("public override void Clear ()"),
                    "у модели по-прежнему есть override `Clear ()`");
             Check (tagList != null && tagList.Contains ("IsDataModified = true;"), "override помечает узел сам (`IsDataModified`)");
@@ -2025,15 +2025,15 @@ namespace S12BProbe
 
         private static void BuildArtifactChecks ()
         {
-            Console.WriteLine ("--- 8. эталонные sha256 NBTModel.dll (модель не менялась) ---");
+            Console.WriteLine ("--- 8. эталонные sha256 NBTModel.dll (эталон S21) ---");
 
             string relPath = RepoPath (ModelReleaseRel);
             string dbgPath = RepoPath (ModelDebugRel);
 
             EqS (Sha256 (relPath), ModelReleaseSha, "NBTModel.dll (net8.0, Release) совпал с эталоном report.md §5");
-            EqL (SizeOf (relPath), ModelReleaseSize, "NBTModel.dll Release: размер 61 440 B");
+            EqL (SizeOf (relPath), ModelReleaseSize, "NBTModel.dll Release: размер 65 024 B");
             EqS (Sha256 (dbgPath), ModelDebugSha, "NBTModel.dll (net8.0, Debug) совпал с эталоном report.md §5");
-            EqL (SizeOf (dbgPath), ModelDebugSize, "NBTModel.dll Debug: размер 70 144 B");
+            EqL (SizeOf (dbgPath), ModelDebugSize, "NBTModel.dll Debug: размер 74 240 B");
 
             string modelCsproj = ReadSource (@"NBTModel\NBTModel.csproj");
             Check (modelCsproj != null && modelCsproj.Contains ("net8.0;net8.0-android"),

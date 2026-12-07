@@ -56,8 +56,8 @@ namespace S11Probe
         // ---- ЭТАЛОН артефактов модели (см. report.md §5): model НЕ правилась ----
         private const string ModelReleaseRel = "NBTModel\\bin\\Release\\net8.0\\NBTModel.dll";
         private const string ModelDebugRel = "NBTModel\\bin\\Debug\\net8.0\\NBTModel.dll";
-        private const string ModelReleaseSha = "21000CFF9CC47FFF5EBFE815BB2BD78D96041A5B953036C97A3F5D3CF06E6DB7";
-        private const string ModelDebugSha = "864576593969BC123A5E017F82FB3654E21941798FBA01C189CD35BCDE0F1A59";
+        private const string ModelReleaseSha = "BBEBC5D8D555BD0F110AFB8852CBFBAD0A67B9FC379DA9C3A8CC3035A95B46F2";
+        private const string ModelDebugSha = "25B3501E3E94073C9E26BD7A3CC33A4E56D1BE3EAEEBD9706C398C11CA435D2C";
 
         // ---- ЭТАЛОН десктопных текстов (списан здесь НЕ с Android-кода, а с десктопа) ----
         private const string DeskTitle = "Unsaved Changes";
@@ -1435,7 +1435,7 @@ namespace S11Probe
 
         private static void BuildArtifactChecks ()
         {
-            Console.WriteLine ("--- 12. csproj без пакетов, зонд без PackageReference, эталонные sha256 NBTModel.dll (модель не тронута) ---");
+            Console.WriteLine ("--- 12. csproj без пакетов, зонд без PackageReference, эталонные sha256 NBTModel.dll (эталон S21) ---");
 
             string androidCsproj = ReadRepoFile ("NBTExplorer.Android", "NBTExplorer.Android.csproj");
             string probeCsproj = ReadRepoFile ("scripts", "verify", "s11probe", "s11probe.csproj");
