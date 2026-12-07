@@ -74,8 +74,8 @@ namespace S15Probe
 
         // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
 
         // NbtUndoLogic.cs — чистый слой фазы S15 (в S16/S17 НЕ менялся).
         private const int UndoLogicLines = 207;
@@ -107,7 +107,7 @@ namespace S15Probe
         private const int MainClearUndoStack = 3;       // определение + OpenDocument + ClearDocument
         private const int MainCanUndo = 3;              // поле ActionState + гейт + ApplyActionState
         private const int MainLayerRefs = 13;           // обращений к NbtUndoLogic в коде (IsMutatingKind/Capacity/два SnapshotName/два ErrorToken/два ErrorText/UndoOp-типы)
-        private const int MainCacheDir = 2;             // Path.Combine (CacheDir.AbsolutePath, …) в двух ветках снапшота
+        private const int MainCacheDir = 3;             // Path.Combine (CacheDir.AbsolutePath, …): две ветки снапшота S15 + копия content-URI S19 (эталон сдвинут по замеру S19)
         private const int MainUndoTreeField = 3;        // объявление + проверка + GetValue
         private const int MainUndoCompressionField = 3; // объявление + проверка + GetValue
         private const int MainPushLocked = 3;           // определение + два вызова (копия файла и сериализация)
@@ -1067,7 +1067,7 @@ namespace S15Probe
             EqI (CountOccurrences (mainCode, "NbtUndoLogic"), MainLayerRefs,
                  "обращений к чистому слою NbtUndoLogic в коде активности (замер)");
             EqI (CountOccurrences (mainCode, "CacheDir"), MainCacheDir,
-                 "CacheDir: два Path.Combine (ветка копии файла и ветка сериализации)");
+                 "CacheDir: три Path.Combine (две ветки снапшота S15 + копия content-URI S19)");
             EqI (CountOccurrences (mainCode, "UndoTreeField"), MainUndoTreeField,
                  "UndoTreeField: объявление + проверка + GetValue (замер)");
             EqI (CountOccurrences (mainCode, "UndoCompressionField"), MainUndoCompressionField,

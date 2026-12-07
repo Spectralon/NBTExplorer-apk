@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using NBTExplorer.Model;
 
 namespace NBTExplorer.Android
@@ -130,6 +131,36 @@ namespace NBTExplorer.Android
             }
 
             return false;
+        }
+
+        // ФАЗА S19 (ассоциации файлов «Открыть с помощью»): список расширений имён файлов,
+        // которые распознаёт реестр типов файлов модели — ИЗМЕРЕНО из NamePattern'ов
+        // `FileTypeRegistry.RegisteredTypes`:
+        //   NbtFileDataNode:     `\.(dat|nbt|schematic|dat_mcr|dat_old|bpt|rc)$`;
+        //   RegionFileDataNode:  `^r\.(-?\d+)\.(-?\d+)\.(mcr|mca)$`;
+        //   CubicRegionDataNode: `^r2(\.-?\d+){3}\.(mcr|mca)$`.
+        // Предикат РАСШИРЕНИЙ (не канон реестра один-в-один): intent-filter'ы ассоциаций
+        // объявляют pathSuffix тоже по расширениям (`.dat` и т.д. — канон ИЗМЕРЕН в s19probe:
+        // pathPattern SIMPLE_GLOB без backtracking промахивается на r.0.0.mca и на всех
+        // абсолютных путях для `*.ext`), поэтому `x.mca`/`x.mcr` с ЛЮБЫМ именем здесь
+        // поддерживаются, тогда как сам реестр узнаёт только region-имена `r.X.Y.*`/`r2.X.Y.Z.*`
+        // — ИЗМЕРЕННАЯ девиация (супермножество), зафиксирована в зонде s19probe и в отчёте.
+        // Регистр: ЧУВСТВИТЕЛЕН К РЕГИСТРУ — Regex реестра построен БЕЗ IgnoreCase (измерено:
+        // `LEVEL.DAT` — false и в реестре, и в предикате).
+        private static readonly Regex _supportedExtension =
+            new Regex (@"\.(dat|dat_old|dat_mcr|nbt|schematic|bpt|rc|mca|mcr)$");
+
+        // Поддерживается ли расширение файла (имя файла или полный путь — значимо только имя
+        // файла). Дешёвый гейт перед открытием `Intent.Data` (фаза S19): неподдерживаемое
+        // расширение → `NBTE-FAIL` существующим каноником и остаёмся в браузере. От `IsNbtFile`
+        // отличается тем, что проверяет РАСШИРЕНИЕ (супермножество реестра, см. выше);
+        // `IsNbtFile` остаётся полной проверкой через NamePatternTest реестра.
+        public static bool IsSupportedExtension (string fileName)
+        {
+            if (string.IsNullOrEmpty (fileName))
+                return false;
+
+            return _supportedExtension.IsMatch (Path.GetFileName (fileName.TrimEnd ('/', '\\')));
         }
 
         // Обход реестра типов файлов модели: имя → узел. Первый создавший узел паттерн выигрывает

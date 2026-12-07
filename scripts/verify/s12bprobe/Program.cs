@@ -85,8 +85,8 @@ namespace S12BProbe
 
         // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S17 («Select all»; проводки
         //      S12b-2/S13/S14/S15/S16/S18 сохранены; значения ИЗМЕРЕНЫ; strings.xml S18: +2 переключателя вида hex-диалога) ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
         private const int StringsLines = 177;
         private const long StringsBytes = 13772L;
 

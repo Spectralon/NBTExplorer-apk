@@ -61,8 +61,8 @@ namespace S14Probe
 
         // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
 
         // NbtTreeStateLogic.cs — эталон ПОСЛЕ правки S14b (SectionSep = '\u001E', урок
         // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15/S16/S17 НЕ менялся.

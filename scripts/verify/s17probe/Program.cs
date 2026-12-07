@@ -57,8 +57,8 @@ namespace S17Probe
         //      `NbtProbeLog.cs` (алфавит `items=` +selectall), `MainActivity.cs` (проводка).
         //      `strings.xml` S18: +2 переключателя вида hex-диалога (тексты пунктов меню — литералы чистого слоя);
         //      `NbtEditScript.cs` ЗАМОРОЖЕН (вид `selectall` НЕ вводился) ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
         private const int MenuLines = 275;
         private const long MenuBytes = 18827L;
         private const int BatchLines = 796;

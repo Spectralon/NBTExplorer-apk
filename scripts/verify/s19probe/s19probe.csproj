@@ -1,0 +1,113 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S19 (вне solution; в сборку продукта не входит): ассоциации файлов
+    («Открыть с помощью») + открытие документа из Intent.Data.
+
+    ПРАВКИ фазы S19 (только два файла продукта + этот зонд):
+      • `NBTExplorer.Android\NbtDocumentOpener.cs` — новый ЧИСТЫЙ предикат
+        `IsSupportedExtension (string fileName)`: канон расширений ИЗМЕРЕН из NamePattern'ов
+        `FileTypeRegistry.RegisteredTypes` (dat, dat_old, dat_mcr, nbt, schematic, bpt, rc,
+        mca, mcr); регистр — ЧУВСТВИТЕЛЕН К РЕГИСТРУ (Regex реестра без IgnoreCase — измерено);
+        ДЕВИАЦИЯ (зафиксирована): предикат РАСШИРЕНИЙ — супермножество реестра (`x.mca` с
+        любым именем поддержан, реестр узнаёт только region-имена `r.X.Y.*`/`r2.X.Y.Z.*`),
+        т.к. intent-filter'ы ассоциаций объявляют pathSuffix тоже по расширениям;
+      • `NBTExplorer.Android\MainActivity.cs` — +2 атрибута `[IntentFilter]` (VIEW + EDIT,
+        categories DEFAULT + BROWSABLE, schemes content + file, host `*`, 9 DataPathSuffixes;
+        первый фильтр — с DataMimeTypes application/octet-stream (канон спеки), второй — БЕЗ
+        mimeType (ИЗМЕРЕННАЯ девиация: `Intent.resolveType` резолвит MIME только для content,
+        `findMimeType(null) = false` — фильтр с mimeType НЕ матчит `file://…`-интенты без
+        явного типа, AOSP 14: IntentFilter.java/Intent.java); pathSuffix — КАНОН вместо
+        pathPattern (ЗАМЕР УСТРОЙСТВА координатора + порт `PatternMatcher`, секция 2 зонда:
+        SIMPLE_GLOB без backtracking — `.*\.ext` промахивается на r.0.0.mca, `*.ext` — на
+        ВСЕХ абсолютных путях, `.*ext` — при символах расширения в именах каталогов;
+        pathSuffix = literal endsWith — точный и детерминированный); ветка `Intent.Data` в OnCreate
+        (младший приоритет — extras `nbte-open`/`nbte-tree` всегда важнее) и в OnNewIntent;
+        резолвинг: scheme file → `uri.Path` как есть; scheme content → ДЕВИАЦИЯ (зафиксирована):
+        копирование потока в `CacheDir/open_<санитизированное-имя>` и открытие КОПИИ (сохранение
+        пишет в копию); неподдерживаемое расширение → `NBTE-FAIL` существующим каноником;
+      • `Properties\AndroidManifest.xml` НЕ трогался (activity и её intent-filter'ы
+        объявляются атрибутами в MainActivity.cs — комментарий в манифесте, строки 33-34);
+      • `NbtProbeLog.cs` НЕ трогался — новых форматов строк НЕТ; `strings.xml` НЕ трогался;
+      • новых `.cs` в каталоге Android-проекта НЕТ (счётчик 20).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не
+    копии алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\NbtDocumentOpener.cs — открыватель + НОВЫЙ предикат
+                                                          `IsSupportedExtension` (S19);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs       — печататели NBTE-* (NBTE-FAIL — прежний);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs     — whitelist `nbte-act` (AllKinds = 30,
+                                                          заморожен; S19 новых видов не вводил);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs      — слой S8 (сверка, что не затронут);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs   — слой S11a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs     — слой S11b/S12a/S17 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs      — слой S12a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs     — слой S12b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs  — слой S13/S16/S17 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs — слой S14 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtUndoLogic.cs      — слой S15 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtJsonLogic.cs      — слой S16 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtHexModel.cs       — слой S10a/S10b/S18 (сверка).
+    Ни один из них не имеет зависимостей от Mono.Android: сам факт, что ЭТИ исходники
+    собирает net8.0-консоль, и есть доказательство чистоты слоя (включая новый предикат).
+    Для `NbtProbeLog.cs` подставлена заглушка `Android.Util.Log` с ПЕРЕХВАТОМ вывода
+    (линкуется из s8probe, дубликат не создаётся), поэтому формат `NBTE-FAIL` проверяется
+    НАСТОЯЩИМ печатателем.
+
+    Покрывается (секции): 1) `IsSupportedExtension` — матрица спеки (level.dat/level.dat_old/
+    x.mca/x.mcr/x.schematic/idcounts.dat = true; x.txt/x.png/без расширения = false; регистр —
+    ИЗМЕРЕН: case-sensitive, сверено с `NbtFileDataNode.SupportedNamePattern`), канон сверен
+    напрямую с `FileTypeRegistry.RegisteredTypes` (перебор паттернов реестра vs предикат —
+    супермножество), фиксация девиации `x.mca`, счётчик записей реестра = 3; 2) ЗАМЕР
+    ПЛАТФОРМЕННОГО МАТЧЕРА — дословный порт AOSP `PatternMatcher.matchGlobPattern`/
+    `matchPattern`: промахи `.*\.ext` на r.0.0.mca/r2.0.0.0.mcr (нет backtracking — замер
+    устройства), промах `*.ext` на всех абсолютных путях, промах `.*ext` при символах
+    расширения в каталогах; КАНОН pathSuffix (literal endsWith) — ДА для всех имён фикстур,
+    ТОЧНЫЙ отказ на mybackupdat/x.src, без пересечений чужих расширений; 3) формат
+    `NBTE-FAIL` ЭТАЛОННЫМ печатателем (`NBTE-FAIL <путь> error=<текст>`, включая канон
+    пустого пути с двумя пробелами); 4) дисциплина MainActivity.cs ИЗ ЗАМЕРА: атрибуты
+    `[IntentFilter]` (launcher НЕ тронут; VIEW+EDIT+DEFAULT+BROWSABLE+content+file+host `*`+
+    mimeType octet-stream + DataPathSuffixes на .dat, .dat_old и все 9 измеренных расширений;
+    DataPathPatterns/glob-форма/regex-форма ОТСУТСТВУЮТ — анти-регресс), ветка `Intent.Data`
+    в OnCreate и OnNewIntent (кодовые фрагменты), приоритет extras, резолвинг file/content,
+    гейт расширения, чистота NbtDocumentOpener.cs; 5) НЕИЗМЕНЕННОСТЬ:
+    AndroidManifest.xml (размер/LF/sha256 по замеру), strings.xml (13772 B / 177 LF / 69),
+    NbtProbeLog.cs, NbtEditScript.cs, размеры правленых файлов ПО замеру, `.cs` = 20,
+    csproj продукта и зонда без PackageReference; 6) sha256 `NBTModel.dll` (модель не менялась);
+    7) побайтовая неизменность фикстур до/после.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s19work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s19probe</AssemblyName>
+    <RootNamespace>S19Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtDocumentOpener.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtUndoLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtJsonLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtHexModel.cs" />
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>

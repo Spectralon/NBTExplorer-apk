@@ -17,6 +17,15 @@ using Substrate.Nbt;
 using OsEnvironment = Android.OS.Environment;
 using AndroidUri = Android.Net.Uri;
 
+// Алиас ОБЯЗАТЕЛЕН по той же причине, что и выше (CS0234): внутри namespace
+// `NBTExplorer.Android` полное имя `Android.Database.ICursor` разрешилось бы во вложенное
+// пространство имён. Нужен только резолвингу Intent.Data фазы S19.
+using ICursor = Android.Database.ICursor;
+
+// Алиас той же природы + замена устаревшего `Android.Provider.OpenableColumns` (CS0618:
+// «Use the 'Android.Provider.IOpenableColumns' type») — сборка обязана остаться 0W/0E.
+using IOpenableColumns = Android.Provider.IOpenableColumns;
+
 // ФАЗА S11b: исход мутации набора выбора (`Applied` / `NoChange` / `NotInSelection` /
 // `InvalidArgument`) — ОДИН тип на весь слой вместо булева «да/нет», который смешивал «менять
 // нечего» и «такого узла в наборе нет» (на устройстве это давало ложный
@@ -156,6 +165,63 @@ namespace NBTExplorer.Android
                Label = "@string/app_name",
                Exported = true)]
     [IntentFilter (new[] { Intent.ActionMain }, Categories = new[] { Intent.CategoryLauncher })]
+    // ФАЗА S19 — ассоциации файлов («Открыть с помощью») и открытие документа из Intent.Data.
+    //
+    // Канон платформы ИЗМЕРЕН по исходникам AOSP 14 (IntentFilter.java / Intent.java /
+    // PatternMatcher.java — копии в .tmp\s19aosp), по ЗАМЕРУ НА УСТРОЙСТВЕ (координатор, adb:
+    // query-activities/am start) и по C#-порту `PatternMatcher.matchGlobPattern`/`matchPattern`
+    // (секция «замер платформенного матчера» зонда s19probe; источник порта — AOSP
+    // PatternMatcher.java:199-293):
+    //   • ассоциация = intent-filter c actions VIEW + EDIT, categories DEFAULT + BROWSABLE,
+    //     data (schemes content + file, host `*`, mimeType application/octet-stream) +
+    //     pathSuffix на расширения;
+    //   • список расширений ИЗМЕРЕН из NamePattern'ов `FileTypeRegistry.RegisteredTypes`
+    //     (9 штук: dat, dat_old, dat_mcr, nbt, schematic, bpt, rc, mca, mcr — тот же список
+    //     в предикате `NbtDocumentOpener.IsSupportedExtension`);
+    //   • `android:host="*"` матчит ЛЮБОЙ host, в том числе пустой host URI `file:///…`
+    //     (IntentFilter.AuthorityEntry.match: wildcard-запись с mHost="" сравнивается с
+    //     хостом "" по суффиксу — измерено);
+    //   • ПОЧЕМУ НЕ pathPattern — ЗАМЕР (секции A/B/C зонда s19probe; СОВПАДАЕТ с замером
+    //     устройства): pathPattern компилируется как PATTERN_SIMPLE_GLOB (matchGlobPattern —
+    //     БЕЗ backtracking, привязка к ПЕРВОМУ вхождению разделителя):
+    //       — regex-подобная форма `.*\.ext` матчит ТОЛЬКО имена с ОДНОЙ точкой: `.*\.dat` —
+    //         level.dat ДА (устройство: match=0x508000 MATCH_CATEGORY_PATH), а `.*\.mca` —
+    //         ПРОМАХ на r.0.0.mca (привязка к первой '.' после "r", затем '0' ≠ 'm');
+    //       — glob-форма `*.ext` (ведущая звезда) матчит НЕ ОДИН абсолютный путь: ведущая `*`
+    //         потребляет только символы `*`, первый литерал упирается в ведущий '/';
+    //       — форма без точки `.*ext` тоже матчит НЕ ВСЕГДА: символы расширения встречаются
+    //         в именах каталогов (`/sdcard/`, `Download` — 'd'/'s' не на хвосте пути);
+    //   • КАНОН — pathSuffix (PATTERN_SUFFIX — ЛИТЕРАЛЬНЫЙ `endsWith`, детерминированный и
+    //     точный): `android:pathSuffix=".dat"` и т.д. — матчит ВСЕ имена, включая r.0.0.mca
+    //     (замер D/E зонда s19probe: level.dat / level.dat_old / r.0.0.mca / r2.0.0.0.mcr /
+    //     x.schematic / idcounts.dat — ДА; x.txt / x.png / mybackupdat (без точки) / x.src —
+    //     НЕТ; пересечений чужих расширений нет);
+    //   • ДВА фильтра вместо одного — ИЗМЕРЕННАЯ девиация от буквального текста спеки:
+    //     `Intent.resolveType` резолвит MIME ТОЛЬКО для scheme content, поэтому для
+    //     `file://…`-интентов без явного типа (`am start -d file://…` без `-t`) тип равен
+    //     null, а `findMimeType(null) = false` — фильтр С mimeType на такой интент НЕ матчится.
+    //     Первый фильтр — буквальный канон спеки (mimeType application/octet-stream:
+    //     типизированные интенты — контент-провайдеры и неизвестные расширения, которые
+    //     система резолвит в octet-stream — замер устройства); второй — БЕЗ mimeType
+    //     (интенты с нулевым типом — основной сценарий «Открыть с помощью» из файлового
+    //     менеджера; для них pathSuffix — единственная работающая привязка).
+    // Приоритет входа: отладочные extras `nbte-open`/`nbte-tree` ВСЕГДА важнее Intent.Data
+    // (зафиксировано в комментариях OnCreate/OnNewIntent).
+    [IntentFilter (new[] { Intent.ActionView, Intent.ActionEdit },
+                   Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+                   DataSchemes = new[] { "content", "file" },
+                   DataHost = "*",
+                   DataMimeTypes = new[] { "application/octet-stream" },
+                   DataPathSuffixes = new[] {
+                       ".dat", ".dat_old", ".dat_mcr", ".nbt",
+                       ".schematic", ".bpt", ".rc", ".mca", ".mcr" })]
+    [IntentFilter (new[] { Intent.ActionView, Intent.ActionEdit },
+                   Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+                   DataSchemes = new[] { "content", "file" },
+                   DataHost = "*",
+                   DataPathSuffixes = new[] {
+                       ".dat", ".dat_old", ".dat_mcr", ".nbt",
+                       ".schematic", ".bpt", ".rc", ".mca", ".mcr" })]
     public class MainActivity : Activity
     {
         // Отладочный вход для автотестов: `am start … --es nbte-open <путь к файлу или каталогу>`.
@@ -462,9 +528,22 @@ namespace NBTExplorer.Android
             if (_formHost != null)
                 _formHost.SetDeleteReply (deleteAllow);
 
+            // ФАЗА S19 (ассоциации файлов): `Intent.Data` — вход сценария VIEW/EDIT «Открыть
+            // с помощью». ПРИОРИТЕТ ЗАФИКСИРОВАН: отладочные extras `nbte-open`/`nbte-tree`
+            // ВСЕГДА важнее Intent.Data (все смоук-сценарии S6…S18 идут через extras;
+            // Intent.Data — младший приоритет). Резолвинг: scheme file → `uri.Path` как есть;
+            // scheme content → копирование потока в `CacheDir/open_<имя>` и открытие копии
+            // (ДЕВИАЦИЯ: сохранение пишет в копию — зафиксировано в `MaterializeContentCopy`).
+            // Неподдерживаемое расширение → `NBTE-FAIL` существующим каноником, остаёмся в
+            // браузере (гейт — `NbtDocumentOpener.IsSupportedExtension`).
+            string dataPath = ResolveIntentDataPath (Intent);
+
             // Каталог для показа списка: либо каталог из extra, либо каталог файла из extra,
-            // либо стартовый каталог браузера. `nbte-tree` приоритетнее, если заданы оба extra.
-            string hint = !string.IsNullOrEmpty (treePath) ? treePath : openPath;
+            // либо каталог файла из Intent.Data, либо стартовый каталог браузера.
+            // `nbte-tree` приоритетнее, если заданы оба extra.
+            string hint = !string.IsNullOrEmpty (treePath) ? treePath
+                : !string.IsNullOrEmpty (openPath) ? openPath
+                : dataPath;
             string dir = StartDirectoryFor (hint);
             Navigate (dir);
 
@@ -474,6 +553,8 @@ namespace NBTExplorer.Android
                 OpenDocument (treePath, AutoExpandDepth, actions);
             else if (!string.IsNullOrEmpty (openPath))
                 OpenDocument (openPath, 0, actions);
+            else if (!string.IsNullOrEmpty (dataPath))
+                OpenDocument (dataPath, 0, null);
             else {
                 if (actions.Count > 0) {
                     NbtProbeLog.Failure ("nbte-act", "no document opened (use nbte-open or nbte-tree first)");
@@ -482,6 +563,132 @@ namespace NBTExplorer.Android
 
                 SetSummary (BuildSummaryText ());
             }
+        }
+
+        // ФАЗА S19: переиспользование экземпляра activity — система может доставить «Открыть с
+        // помощью» сюда вместо нового OnCreate. Приоритет тот же, что в OnCreate: отладочные
+        // extras `nbte-open`/`nbte-tree` ВСЕГДА важнее Intent.Data; при стандартном launchMode
+        // запуск с extras обычно доставляется через OnCreate (новый экземпляр), поэтому здесь
+        // обрабатывается только сценарий Intent.Data на переиспользованном экземпляре.
+        // Открытие — через СУЩЕСТВУЮЩУЮ цепочку (`OpenDocument` → `NBTE-OPEN`/`NBTE-TREE` как
+        // обычно; подтверждение грязного документа — канон S11a).
+        protected override void OnNewIntent (Intent intent)
+        {
+            base.OnNewIntent (intent);
+
+            if (intent == null)
+                return;
+
+            // Приоритет extras зафиксирован: если задан хотя бы один отладочный вход —
+            // состояние не трогаем (такой запуск обрабатывает OnCreate нового экземпляра).
+            string openPath = intent.GetStringExtra (OpenPathExtra);
+            string treePath = intent.GetStringExtra (TreePathExtra);
+            if (!string.IsNullOrEmpty (openPath) || !string.IsNullOrEmpty (treePath))
+                return;
+
+            string dataPath = ResolveIntentDataPath (intent);
+            if (!string.IsNullOrEmpty (dataPath))
+                OpenDocument (dataPath, 0, null);
+        }
+
+        // ФАЗА S19: резолвинг `Intent.Data` (VIEW/EDIT «Открыть с помощью») в путь для
+        // существующей цепочки открытия документа. Возвращает null, если Data нет, scheme не
+        // поддерживается, расширение не поддерживается (`NBTE-FAIL` существующим каноником)
+        // или копирование потока не удалось. Копирование content-потока выполняется на UI-потоке
+        // вызова (OnCreate/OnNewIntent): потоки фикстур малы (1–150 КБ), сценарий content://
+        // смоук не покрывает (нужен MediaStore-провайдер) — девиация зафиксирована в отчёте S19.
+        private string ResolveIntentDataPath (Intent intent)
+        {
+            if (intent == null || intent.Data == null)
+                return null;
+
+            AndroidUri data = intent.Data;
+            string scheme = data.Scheme;
+
+            try {
+                // scheme file — `uri.Path` как есть (процентное декодирование делает Uri.getPath).
+                if ("file".Equals (scheme, StringComparison.OrdinalIgnoreCase)) {
+                    string path = data.Path;
+
+                    if (string.IsNullOrEmpty (path))
+                        return null;
+
+                    if (!NbtDocumentOpener.IsSupportedExtension (path)) {
+                        NbtProbeLog.Failure (path, "unsupported extension");
+                        return null;
+                    }
+
+                    return path;
+                }
+
+                // scheme content — ДЕВИАЦИЯ (зафиксирована в отчёте S19): поток копируется в
+                // app-private кэш `CacheDir/open_<санитизированное-имя>`, открывается КОПИЯ;
+                // сохранение пишет в копию, а не в оригинал (поток провайдера для записи не
+                // пригоден — чтение только).
+                if ("content".Equals (scheme, StringComparison.OrdinalIgnoreCase))
+                    return MaterializeContentCopy (data);
+
+                return null;
+            } catch (Exception e) {
+                NbtProbeLog.Failure (data.ToString (), "intent data: " + e.GetType ().Name + ": " + e.Message);
+                return null;
+            }
+        }
+
+        // ФАЗА S19: копирование потока content-URI в app-private кэш (`open_<имя>`; имя
+        // санитизируется: сепуторы пути и недопустимые символы имени файла → `_`). Имя берётся
+        // из `OpenableColumns.DISPLAY_NAME` провайдера, резерв — последний сегмент URI.
+        // Перезапись при каждом открытии (FileMode.Create): документ перечитывается с начала.
+        private string MaterializeContentCopy (AndroidUri data)
+        {
+            string name = null;
+
+            ICursor cursor = ContentResolver.Query (data, null, null, null, null);
+            if (cursor != null) {
+                try {
+                    if (cursor.MoveToFirst ()) {
+                        int idx = cursor.GetColumnIndex (IOpenableColumns.DisplayName);
+                        if (idx >= 0 && !cursor.IsNull (idx))
+                            name = cursor.GetString (idx);
+                    }
+                } finally {
+                    cursor.Close ();
+                }
+            }
+
+            if (string.IsNullOrEmpty (name))
+                name = data.LastPathSegment;
+
+            if (string.IsNullOrEmpty (name))
+                name = "open";
+
+            // Гейт расширения — ДО копирования (дешевле): неподдерживаемое расширение →
+            // `NBTE-FAIL` существующим каноником, копия не создаётся.
+            if (!NbtDocumentOpener.IsSupportedExtension (name)) {
+                NbtProbeLog.Failure (data.ToString (), "unsupported extension");
+                return null;
+            }
+
+            char[] invalid = Path.GetInvalidFileNameChars ();
+            StringBuilder sb = new StringBuilder (name.Length + 5);
+            sb.Append ("open_");
+            foreach (char c in name) {
+                // Сепараторы пути заменяются явно: на Unix `Path.GetInvalidFileNameChars()`
+                // содержит только '\0', а `/` и `\` в имени файла ломали бы схему кэша.
+                if (c == '/' || c == '\\' || Array.IndexOf (invalid, c) >= 0)
+                    sb.Append ('_');
+                else
+                    sb.Append (c);
+            }
+
+            string target = Path.Combine (CacheDir.AbsolutePath, sb.ToString ());
+
+            using (Stream input = ContentResolver.OpenInputStream (data))
+            using (FileStream output = new FileStream (target, FileMode.Create, FileAccess.Write)) {
+                input.CopyTo (output);
+            }
+
+            return target;
         }
 
         protected override void OnResume ()

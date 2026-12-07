@@ -64,8 +64,8 @@ namespace S18Probe
         private const int StringsRecords = 69;
 
         // Замороженные эталоны S17 (S18 их НЕ трогала):
-        private const int MainLines = 6859;
-        private const long MainBytes = 431298L;
+        private const int MainLines = 7066;
+        private const long MainBytes = 446376L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
         private const int ScriptLines = 756;

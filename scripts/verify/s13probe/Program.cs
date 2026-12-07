@@ -76,8 +76,8 @@ namespace S13Probe
         //      «Select children» и пункт «Select all»); слой S13 (`NbtTreeMenuLogic.cs`)
         //      РАСШИРЕН фазами S16/S17 пунктами `SelectChildren`/`SelectAll` (8 членов enum,
         //      токены `selectchildren`/`selectall`); `strings.xml` S18: +2 переключателя вида hex-диалога ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
         private const int MenuLines = 275;

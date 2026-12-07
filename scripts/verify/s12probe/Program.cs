@@ -60,8 +60,8 @@ namespace S12Probe
         // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S17 (пункт меню «Select all» и
         //      SelectAllCore; прежние проводки S12a/S12b/S13/S14/S15/S16 сохранены):
         //      побайтовая сверка не даёт незаметным дополнительным правкам пройти мимо зонда ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
 
         // ============================================================
         //  мини-раннер

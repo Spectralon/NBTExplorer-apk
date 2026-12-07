@@ -78,8 +78,8 @@ namespace S16Probe
         //      `NbtProbeLog.cs`, `NbtTreeMenuLogic.cs` правились фазой S17 (пункт «Select all»
         //      + collector + алфавит `items=`); `strings.xml` S18: +2 переключателя вида hex-диалога;
         //      `NbtJsonLogic.cs` — чистый слой фазы S16 (не менялся) ----
-        private const int MainActivityLines = 6859;
-        private const long MainActivityBytes = 431298L;
+        private const int MainActivityLines = 7066;
+        private const long MainActivityBytes = 446376L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
         private const int MenuLines = 275;
