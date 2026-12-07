@@ -80,6 +80,31 @@ namespace NBTExplorer.Android
             return entries;
         }
 
+        // ФАЗА S20: подсказки поля ввода имени браузера — канон пользовательского запроса S20
+        // («ввожу 'leve...' — выпадает подсказка с level.dat; имени нет в папке — ничего не
+        // высвечивается»). ЧИСТЫЙ предикат (Android-зависимостей нет): имена записей ТЕКУЩЕГО
+        // каталога браузера (каталоги и файлы alike), ПРЕФИКСНЫЙ фильтр, РЕГИСТРОНЕЗАВИСИМЫЙ
+        // (OrdinalIgnoreCase — детерминированно, без культуры); ПУСТОЙ префикс (в том числе
+        // null) → подсказок НЕТ (пустой список — пустой dropdown); нет совпадений → пустой
+        // список. Порядок результата = порядок entries (каталоги первыми — канон `List`).
+        public static List<string> FilterSuggestions (IList<FileBrowserEntry> entries, string prefix)
+        {
+            List<string> names = new List<string> ();
+
+            if (entries == null || string.IsNullOrEmpty (prefix))
+                return names;
+
+            foreach (FileBrowserEntry entry in entries) {
+                if (entry == null || string.IsNullOrEmpty (entry.Name))
+                    continue;
+
+                if (entry.Name.StartsWith (prefix, StringComparison.OrdinalIgnoreCase))
+                    names.Add (entry.Name);
+            }
+
+            return names;
+        }
+
         // Имя из пути без зависимости от типа `System.IO.Path` в наших using'ах.
         private static string IOName (string path)
         {

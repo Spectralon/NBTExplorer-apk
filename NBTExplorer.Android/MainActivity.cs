@@ -390,6 +390,25 @@ namespace NBTExplorer.Android
         private FileBrowserAdapter _adapter;
         private NbtTreeAdapter _treeAdapter;
 
+        // ---- фаза S20: поле ввода имени с подсказками + кнопка обновления папки (browser-режим) ----
+        //
+        // Ряд НАД списком: фреймворковый `AutoCompleteTextView` (БЕЗ AndroidX) + кнопка `Refresh`.
+        // Подсказки — имена записей ТЕКУЩЕГО каталога браузера (ЧИСТЫЙ предикат
+        // `FileBrowser.FilterSuggestions`: префикс, регистронезависимый; ПУСТОЙ префикс —
+        // подсказок нет; нет совпадений — ничего не высвечивается: адаптер пуст, и AOSP
+        // `updateDropDownForFilter` при count=0 dropdown НЕ показывает — замер AOSP 14).
+        // Dropdown — системный: `ArrayAdapter<string>` + `simple_dropdown_item_1line`. Выбор
+        // подсказки даёт ТОТ ЖЕ исход, что тап по строке браузера — общий `OpenBrowserEntry`
+        // (каталог → переход с подтверждением канона S11a; файл → открытие документа).
+        // В tree-режиме ряд СКРЫТ (`ShowDocumentTree`: GONE) — поле и кнопка живут только
+        // в браузере (фиксация размещения по спеке S20).
+        private LinearLayout _browserRow;
+        private AutoCompleteTextView _nameFilter;
+        private ArrayAdapter<string> _nameSuggestions;
+        private readonly List<string> _suggestionNames = new List<string> ();
+        private Button _refreshButton;
+        private List<FileBrowserEntry> _browserEntries = new List<FileBrowserEntry> ();
+
         private string _currentDir;
         private bool _lastManaged;
         private string _openSummary;   // строка-сводка открытого документа (пусто — если документ не открывали)
@@ -996,6 +1015,84 @@ namespace NBTExplorer.Android
 
             root.AddView (_actionPanel);
 
+            // РЯД БРАУЗЕРА ФАЙЛОВ (фаза S20): поле ввода имени с подсказками + кнопка `Refresh`.
+            // РАЗМЕЩЕНИЕ ЗАФИКСИРОВАНО (спека S20): ряд НАД списком, ОТДЕЛЬНЫМ LinearLayout'ом
+            // между панелью действий и `_list` (в навигационный ряд кнопка не влезает — те же
+            // причины, что у `Storage access`/`Search`; в tree-режиме весь ряд GONE — см.
+            // `ShowDocumentTree`). Подсказки наполняет `TextChanged` через ЧИСТЫЙ предикат
+            // `FileBrowser.FilterSuggestions` (порядок записей каталога; пустой префикс — пусто).
+            _browserRow = new LinearLayout (this);
+            _browserRow.Orientation = Orientation.Horizontal;
+
+            _nameFilter = new AutoCompleteTextView (this);
+
+            // HINT — ЛИТЕРАЛ (решение спеки S20 зафиксировано здесь): в strings.xml разрешена
+            // ровно одна новая запись фазы (`act_refresh` — подпись кнопки), а hint — не подпись
+            // кнопки: смоук-контракт `text=`/`hint=` допускает литерал (поле ищется в дампе и по
+            // классу, и по hint). Значение строго ASCII.
+            _nameFilter.Hint = "Name filter...";
+            _nameFilter.SetTextSize (ComplexUnitType.Sp, 13f);
+            _nameFilter.SetSingleLine (true);
+
+            // Порог — 1 символ: дефолт AOSP AutoCompleteTextView = 2 (ИЗМЕРЕНО по исходникам AOSP
+            // 14: `mThreshold = a.getInt (…, completionThreshold, 2)`), а подсказка обязана
+            // появляться уже на первой букве ('L' → level.dat). При пустом тексте `enoughToFilter`
+            // ложен → пустой префикс не показывает dropdown (канон спеки S20).
+            // Свойство `Threshold` (не метод): Java-сеттер `setThreshold` в привязке Mono.Android
+            // спроецирован как свойство (тот же класс ловушек, что `Visibility`/`InputType`, §6).
+            _nameFilter.Threshold = 1;
+
+            // Адаптер подсказок — фреймворковый `ArrayAdapter<string>`; layout строк dropdown —
+            // системный `simple_dropdown_item_1line` (полное имя через `global::`: внутри
+            // namespace `NBTExplorer.Android` короткое `Android.Resource` разрешилось бы во
+            // вложенное пространство имён — CS0234, тот же урок, что у `InputTypes` выше).
+            _nameSuggestions = new ArrayAdapter<string> (this,
+                global::Android.Resource.Layout.SimpleDropDownItem1Line, new List<string> ());
+            _nameFilter.Adapter = _nameSuggestions;
+
+            // Наполнение подсказок: ЧИСТЫЙ предикат `FileBrowser.FilterSuggestions` по записям
+            // ТЕКУЩЕГО каталога (`_browserEntries` — снимок из `Navigate`). Платформенный фильтр
+            // ArrayAdapter прогоняет подсказки повторно (префикс уже учтён — результат тот же);
+            // при пустом списке адаптер пуст, и dropdown не показывается (канон AOSP).
+            _nameFilter.TextChanged += delegate {
+                _suggestionNames.Clear ();
+                _suggestionNames.AddRange (FileBrowser.FilterSuggestions (_browserEntries, _nameFilter.Text));
+
+                _nameSuggestions.Clear ();
+
+                foreach (string name in _suggestionNames)
+                    _nameSuggestions.Add (name);
+
+                _nameSuggestions.NotifyDataSetChanged ();
+            };
+
+            // Выбор подсказки = ТОТ ЖЕ исход, что тап по строке браузера: позиция даёт имя из
+            // `_suggestionNames` (параллельный список — строки адаптера пересоздаются), имя
+            // сопоставляется с записью каталога, исход — через общий `OpenBrowserEntry`.
+            _nameFilter.ItemClick += delegate (object sender, AdapterView.ItemClickEventArgs e) {
+                if (e.Position < 0 || e.Position >= _suggestionNames.Count)
+                    return;
+
+                OpenBrowserEntry (FindBrowserEntryByName (_suggestionNames[e.Position]));
+            };
+
+            // Кнопка `Refresh` (фаза S20) — в ТОМ ЖЕ ряду (размещение зафиксировано выше):
+            // повторное перечисление ТЕКУЩЕГО каталога + пересборка адаптера + строка лога
+            // перечисления прежнего формата (`dirs=`/`files=` — печататель `NbtProbeLog.Listing`
+            // не менялся). Подпись — ИЗ strings.xml (контракт смока `text=`).
+            _refreshButton = new Button (this);
+            _refreshButton.Text = GetString (Resource.String.act_refresh);
+            _refreshButton.SetTextSize (ComplexUnitType.Sp, 12f);
+            _refreshButton.SetSingleLine (true);
+            _refreshButton.Click += delegate { RefreshBrowser (); };
+
+            // Поле получает вес 1 (растягивается), кнопка — wrap_content: подпись `Refresh`
+            // короткая, weight-ряду не нужна.
+            _browserRow.AddView (_nameFilter, new LinearLayout.LayoutParams (0, ViewGroup.LayoutParams.WrapContent, 1f));
+            _browserRow.AddView (_refreshButton, new LinearLayout.LayoutParams (ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+
+            root.AddView (_browserRow);
+
             _list = new ListView (this);
             _list.ItemClick += OnItemClick;
 
@@ -1074,6 +1171,20 @@ namespace NBTExplorer.Android
             if (entry == null)
                 return;
 
+            // ФАЗА S20: исход — общий `OpenBrowserEntry`: ТОТ ЖЕ исход для тапа по строке
+            // браузера и для выбора подсказки поля ввода имени (канон S11a-подтверждений каталога
+            // и открытие документов — без изменений).
+            OpenBrowserEntry (entry);
+        }
+
+        // Исход тапа по строке браузера файлов (фаза S20 — ЕДИНЫЙ источник для тапа по строке
+        // и для выбора подсказки `AutoCompleteTextView`): каталог → подтверждение грязного
+        // документа + переход; файл → открытие документа.
+        private void OpenBrowserEntry (FileBrowserEntry entry)
+        {
+            if (entry == null)
+                return;
+
             if (entry.IsDirectory) {
                 // ФАЗА S11a: вход в другой каталог роняет открытый документ → десктопный канон
                 // `Open new folder anyway?` (`MainForm.cs:181`). Отказ = остаться в текущем каталоге
@@ -1089,7 +1200,53 @@ namespace NBTExplorer.Android
 
             // ФАЗА S11a: подтверждение «открыть новый файл» / «перезагрузить этот файл» живёт внутри
             // `OpenDocument` — оно обязано выполниться ДО обращения к модели, в том же рабочем потоке.
+            // Прочий файл (не NBT) — канонический отказ открытия существующим печатателем.
             OpenDocument (entry.Path, 0, null);
+        }
+
+        // Запись браузера по имени подсказки (фаза S20): имена записей каталога уникальны, а
+        // подсказка приходит из `FileBrowser.FilterSuggestions` — то есть это имя ОДНОЙ из
+        // записей `_browserEntries`; сопоставление точное (Ordinal).
+        private FileBrowserEntry FindBrowserEntryByName (string name)
+        {
+            if (string.IsNullOrEmpty (name))
+                return null;
+
+            foreach (FileBrowserEntry entry in _browserEntries) {
+                if (entry != null && string.Equals (entry.Name, name, StringComparison.Ordinal))
+                    return entry;
+            }
+
+            return null;
+        }
+
+        // фаза S20: обновление папки — повторное перечисление ТЕКУЩЕГО каталога браузера
+        // (`FileBrowser.List`) + пересборка адаптера + строка лога перечисления прежнего формата
+        // (`dirs=`/`files=` — печататель `NbtProbeLog.Listing` НЕ менялся; формат строки лога
+        // перечисления прежний). Реализация — через `Navigate`: тот же путь перечисления/печати,
+        // что у перехода и возврата в браузер; состояние дерева не затрагивается (браузерный
+        // режим).
+        private void RefreshBrowser ()
+        {
+            if (string.IsNullOrEmpty (_currentDir))
+                return;
+
+            Navigate (_currentDir);
+        }
+
+        // Сброс поля ввода имени (фаза S20): текст и подсказки очищаются — старые подсказки
+        // относятся к прежнему каталогу; пустой префикс не показывает dropdown (канон спеки S20).
+        private void ResetNameFilter ()
+        {
+            if (_nameFilter != null && _nameFilter.Text.Length > 0)
+                _nameFilter.Text = "";   // TextChanged пересчитает подсказки (пустой префикс — пусто)
+
+            _suggestionNames.Clear ();
+
+            if (_nameSuggestions != null) {
+                _nameSuggestions.Clear ();
+                _nameSuggestions.NotifyDataSetChanged ();
+            }
         }
 
         // Долгий тап по строке дерева = ПЕРЕКЛЮЧЕНИЕ узла в наборе выбора и назначение его первичным
@@ -1330,6 +1487,15 @@ namespace NBTExplorer.Android
                 _treeMode = false;
                 _pathLabel.Text = "dir: " + dir + "   [" + dirs + " dirs, " + files + " files]";
 
+                // фаза S20: записи нового каталога — источник подсказок поля ввода имени;
+                // введённый фильтр сбрасывается (старые подсказки относятся к прежнему каталогу).
+                _browserEntries = entries;
+                ResetNameFilter ();
+
+                // фаза S20: ряд браузера (поле ввода + `Refresh`) виден в браузере файлов.
+                if (_browserRow != null)
+                    _browserRow.Visibility = ViewStates.Visible;
+
                 _upButton.Enabled = ParentDirectory (dir) != null;
                 _filesButton.Enabled = false;
 
@@ -1564,6 +1730,12 @@ namespace NBTExplorer.Android
             _treeMode = true;
             _treeButton.Enabled = true;
             _filesButton.Enabled = true;
+
+            // фаза S20: в tree-режиме поле ввода имени и кнопка `Refresh` СКРЫТЫ — они живут
+            // только в браузере файлов (фиксация размещения по спеке S20: строка НАД списком,
+            // видимость переключается здесь и в `Navigate`).
+            if (_browserRow != null)
+                _browserRow.Visibility = ViewStates.Gone;
 
             RebuildTree ();
 

@@ -55,19 +55,19 @@ namespace S17Probe
         //      любое незаметное добавление в эти файлы сломает сверку). Правлены фазами S17:
         //      `NbtTreeMenuLogic.cs` (+ SelectAll), `NbtBatchLogic.cs` (+ collector),
         //      `NbtProbeLog.cs` (алфавит `items=` +selectall), `MainActivity.cs` (проводка).
-        //      `strings.xml` S18: +2 переключателя вида hex-диалога (тексты пунктов меню — литералы чистого слоя);
-        //      `NbtEditScript.cs` ЗАМОРОЖЕН (вид `selectall` НЕ вводился) ----
-        private const int MainActivityLines = 7066;
-        private const long MainActivityBytes = 446376L;
+        //      S20: `MainActivity.cs` (ряд браузера) + `strings.xml` +1 запись `act_refresh`
+        //      (тексты пунктов меню — литералы чистого слоя); `NbtEditScript.cs` ЗАМОРОЖЕН (вид `selectall` НЕ вводился) ----
+        private const int MainActivityLines = 7238;
+        private const long MainActivityBytes = 459346L;
         private const int MenuLines = 275;
         private const long MenuBytes = 18827L;
         private const int BatchLines = 796;
         private const long BatchBytes = 44352L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
-        private const int StringsRecords = 69;
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
+        private const int StringsRecords = 70;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `selectall` НЕ вводился — меню только интерактив):
         // эталон s15probe/s16probe.
@@ -926,9 +926,9 @@ namespace S17Probe
 
             // ---- (4) ПРОВОДКА S17 в MainActivity.cs ВЫПОЛНЕНА (активные проверки, числа ИЗ ЗАМЕРА) ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S17)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S20)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S17)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S20)");
             EqI (CountOccurrences (mainCode, "SelectAllCore ("), MainSelectAllCore,
                  "SelectAllCore: определение + вызов из диалога меню");
             EqI (CountOccurrences (mainCode, "MenuItem.SelectAll"), MainSelectAllCase,
@@ -995,11 +995,11 @@ namespace S17Probe
             // ---- (6) strings.xml НЕ менялся (тексты пунктов — литералы чистого слоя) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S20)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S20)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S17 не добавлял; +2 переключателя S18)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S17 не добавлял; +2 переключателя S18, +1 `act_refresh` S20)");
             EqI (CountOccurrences (strings ?? "", ">Select all<"), 0,
                  "значение диалога `Select all` в strings.xml ОТСУТСТВУЕТ (канон — NbtTreeMenuLogic.ItemText)");
             EqI (CountOccurrences (strings ?? "", ">Select children<"), 0,

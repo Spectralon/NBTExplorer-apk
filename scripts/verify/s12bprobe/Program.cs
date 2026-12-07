@@ -83,12 +83,13 @@ namespace S12BProbe
         private const int ClearCommentDecor = 35;   // пустые `//` и разделители `// =====`
         private const int ClearCommentQuote = 9;    // цитаты кода модели и идентификаторы
 
-        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S17 («Select all»; проводки
-        //      S12b-2/S13/S14/S15/S16/S18 сохранены; значения ИЗМЕРЕНЫ; strings.xml S18: +2 переключателя вида hex-диалога) ----
-        private const int MainActivityLines = 7066;
-        private const long MainActivityBytes = 446376L;
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
+        // ---- эталоны MainActivity.cs и strings.xml ПОСЛЕ проводки S20 (браузер: поле ввода имени
+        //      с подсказками + кнопка Refresh; проводки S12b-2…S19 сохранены; значения ИЗМЕРЕНЫ;
+        //      strings.xml S20: +1 запись `act_refresh`) ----
+        private const int MainActivityLines = 7238;
+        private const long MainActivityBytes = 459346L;
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
 
         // ---- модель: эталоны текстовых размеров (не правятся) ----
         private const int TagListDataNodeLines = 135;
@@ -1968,9 +1969,9 @@ namespace S12BProbe
 
             // ---- (7) проводка S12b-2 в MainActivity.cs и strings.xml ВЫПОЛНЕНА ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S14; проводка S12b-2 сохранена)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S20; проводка S12b-2 сохранена)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S14; проводка S12b-2 сохранена)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S20; проводка S12b-2 сохранена)");
             EqI (CountOccurrences (mainCode, "clearlist"), 2,
                  "в MainActivity.cs вид `clearlist` РОВНО дважды: RunModelAction кнопки + case диспетчера");
             EqI (CountOccurrences (mainCode, "ClearListCore"), 3,
@@ -1982,8 +1983,8 @@ namespace S12BProbe
 
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18: +2 переключателя вида hex-диалога)");
-            EqI (LinesOf (strings ?? "").Length, StringsLines + 1, "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S20: +1 запись `act_refresh`)");
+            EqI (LinesOf (strings ?? "").Length, StringsLines + 1, "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S20)");
             Check (strings != null && strings.Contains ("Move up") && strings.Contains ("Move down"),
                    "прежние подписи S12a в ресурсах на месте");
             Check (strings != null && strings.Contains ("Clear list"),

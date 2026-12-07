@@ -75,16 +75,17 @@ namespace S13Probe
         //      форматы `NBTE-STATE`/`NBTE-UNDO`/`NBTE-JSON`, кнопка `JSON`, пункт меню
         //      «Select children» и пункт «Select all»); слой S13 (`NbtTreeMenuLogic.cs`)
         //      РАСШИРЕН фазами S16/S17 пунктами `SelectChildren`/`SelectAll` (8 членов enum,
-        //      токены `selectchildren`/`selectall`); `strings.xml` S18: +2 переключателя вида hex-диалога ----
-        private const int MainActivityLines = 7066;
-        private const long MainActivityBytes = 446376L;
+        //      токены `selectchildren`/`selectall`); S20: MainActivity (ряд браузера) +
+        //      `strings.xml`: +1 запись `act_refresh`) ----
+        private const int MainActivityLines = 7238;
+        private const long MainActivityBytes = 459346L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
         private const int MenuLines = 275;
         private const long MenuBytes = 18827L;
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
-        private const int StringsRecords = 69;
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
+        private const int StringsRecords = 70;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (whitelist `menu:` не вводился): эталон s12bprobe.
         private const int ScriptLines = 756;
@@ -1018,9 +1019,9 @@ namespace S13Probe
 
             // ---- (6) ПРОВОДКА S13 в MainActivity.cs ВЫПОЛНЕНА (активные проверки, числа ИЗ ЗАМЕРА) ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S16; проводка S13 сохранена)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S20; проводка S13 сохранена)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S16; проводка S13 сохранена)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S20; проводка S13 сохранена)");
             EqI (CountOccurrences (mainCode, "act_menu"), MainActMenu,
                  "ресурсная подпись `act_menu` в MainActivity.cs РОВНО один раз (кнопка `Menu`)");
             EqI (CountOccurrences (mainCode, "DoMenu ("), MainDoMenu, "DoMenu: определение + обработчик кнопки");
@@ -1057,11 +1058,11 @@ namespace S13Probe
             // ---- (7) strings.xml: подпись `Menu` добавлена, тексты пунктов диалога — ОТСУТСТВУЮТ ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S20)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S20)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S18: 67 прежних + `hex_textview`/`hex_hexview`)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S20: 69 прежних + `act_refresh`)");
             EqI (CountOccurrences (strings ?? "", "name=\"act_menu\""), 1, "ключ `act_menu` объявлен РОВНО один раз");
             Match menuRecord = Regex.Match (strings ?? "", "<string\\s+name=\"act_menu\">([^<]*)</string>");
             Check (menuRecord.Success, "запись `act_menu` разобрана из ресурсов");

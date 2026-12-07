@@ -59,10 +59,10 @@ namespace S14Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S20 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 7066;
-        private const long MainActivityBytes = 446376L;
+        private const int MainActivityLines = 7238;
+        private const long MainActivityBytes = 459346L;
 
         // NbtTreeStateLogic.cs — эталон ПОСЛЕ правки S14b (SectionSep = '\u001E', урок
         // платформенного XML-writer'а SharedPreferences в комментариях канона). В S15/S16/S17 НЕ менялся.
@@ -71,10 +71,10 @@ namespace S14Probe
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
 
-        // strings.xml в фазе S14 НЕ менялся; S15 `act_undo` (66), S16 `act_json` (67), S18 — 2 переключателя hex-диалога (69).
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
-        private const int StringsRecords = 69;
+        // strings.xml в фазе S14 НЕ менялся; S15 `act_undo` (66), S16 `act_json` (67), S18 — 2 переключателя hex-диалога (69), S20 `act_refresh` (70).
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
+        private const int StringsRecords = 70;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `state:` не вводился): эталон s13probe.
         private const int ScriptLines = 756;
@@ -1021,9 +1021,9 @@ namespace S14Probe
 
             // ---- (6) ПРОВОДКА S14 в MainActivity.cs ВЫПОЛНЕНА (активные проверки, числа ИЗ ЗАМЕРА) ----
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S14)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S20)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S14)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S20)");
             Check ((mainText ?? "").Replace ("\r\n", "\n") == (mainText ?? ""), "MainActivity.cs — только LF");
             EqI (CountOccurrences (mainCode, "OnPause"), MainOnPause,
                  "OnPause: override + base.OnPause + два идентификатора SaveTreeStateOnPause");
@@ -1063,11 +1063,11 @@ namespace S14Probe
             // ---- (7) strings.xml: НЕ менялся в фазе S14 (кнопок нет, подписи не нужны) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S20)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S20)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S14 подписей не добавляла; рост — S15/S16/S18)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (S14 подписей не добавляла; рост — S15/S16/S18/S20)");
             Check ((strings ?? "").Replace ("\r\n", "\n") == (strings ?? ""), "strings.xml — только LF");
         }
 

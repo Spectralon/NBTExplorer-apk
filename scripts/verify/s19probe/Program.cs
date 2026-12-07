@@ -65,16 +65,16 @@ namespace S19Probe
         //      OnNewIntent, резолвинг file/content, хелперы) и `NbtDocumentOpener.cs`
         //      (+предикат IsSupportedExtension). `NbtProbeLog.cs`, `NbtEditScript.cs`,
         //      `strings.xml`, `Properties\AndroidManifest.xml` НЕ менялись ----
-        private const int MainLines = 7066;
-        private const long MainBytes = 446376L;
+        private const int MainLines = 7238;
+        private const long MainBytes = 459346L;
         private const int OpenerLines = 217;
         private const long OpenerBytes = 12770L;
         private const int ManifestLines = 38;
         private const long ManifestBytes = 2731L;
         private const string ManifestSha = "58D12D138724CE313FD671DE78896EF645D715A9AD70F6E5F970460F98D00787";
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
-        private const int StringsRecords = 69;
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
+        private const int StringsRecords = 70;
 
         // Замороженные эталоны S17/S18 (S19 их НЕ трогала):
         private const int ProbeLogLines = 1030;
@@ -677,9 +677,9 @@ namespace S19Probe
             Check (!HasCrlf (manifest), "AndroidManifest.xml: CRLF = 0");
 
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                "strings.xml: размер НЕ изменился (13772 B)");
-            EqI (LineCount (strings), StringsLines, "strings.xml: 177 LF");
-            EqI (CountOccurrences (strings, "<string "), StringsRecords, "strings.xml: 69 записей <string");
+                "strings.xml: размер ПОСЛЕ S20 (14602 B — S19 запись не добавлял)");
+            EqI (LineCount (strings), StringsLines, "strings.xml: 186 LF (эталон ПОСЛЕ S20)");
+            EqI (CountOccurrences (strings, "<string "), StringsRecords, "strings.xml: 70 записей <string (эталон ПОСЛЕ S20)");
             Check (!HasCrlf (strings), "strings.xml: CRLF = 0");
 
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtProbeLog.cs")), ProbeLogBytes,
@@ -690,8 +690,8 @@ namespace S19Probe
             EqI (LineCount (script), ScriptLines, "NbtEditScript.cs: 756 LF");
 
             // ---- размеры ПРАВЛЕННЫХ файлов ПО замеру + LF-only + BOM ----
-            EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainBytes, "MainActivity.cs: размер ПО замеру S19");
-            EqI (LineCount (main), MainLines, "MainActivity.cs: строки ПО замеру S19");
+            EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainBytes, "MainActivity.cs: размер ПО замеру S20");
+            EqI (LineCount (main), MainLines, "MainActivity.cs: строки ПО замеру S20");
             Check (!HasCrlf (main), "MainActivity.cs: CRLF = 0");
             Check (!HasBom (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), "MainActivity.cs: BOM нет");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtDocumentOpener.cs")), OpenerBytes, "NbtDocumentOpener.cs: размер ПО замеру S19");

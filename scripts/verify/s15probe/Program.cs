@@ -72,10 +72,10 @@ namespace S15Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталоны исходников ПОСЛЕ правок фазы S17 (значения ИЗМЕРЕНЫ на этой сборке;
+        // ---- эталоны исходников ПОСЛЕ правок фазы S20 (значения ИЗМЕРЕНЫ на этой сборке;
         //      любое незаметное добавление в эти файлы сломает сверку) ----
-        private const int MainActivityLines = 7066;
-        private const long MainActivityBytes = 446376L;
+        private const int MainActivityLines = 7238;
+        private const long MainActivityBytes = 459346L;
 
         // NbtUndoLogic.cs — чистый слой фазы S15 (в S16/S17 НЕ менялся).
         private const int UndoLogicLines = 207;
@@ -86,10 +86,10 @@ namespace S15Probe
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
 
-        // strings.xml — эталон ПОСЛЕ проводки S18 (69 записей: +2 переключателя вида hex-диалога).
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
-        private const int StringsRecords = 69;
+        // strings.xml — эталон ПОСЛЕ проводки S20 (70 записей: +1 `act_refresh`).
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
+        private const int StringsRecords = 70;
 
         // NbtEditScript.cs — ЗАМОРОЖЕН (вид `undo:` не вводился): эталон s14probe.
         private const int ScriptLines = 756;
@@ -1017,9 +1017,9 @@ namespace S15Probe
             EqI (LinesOf (undoText ?? "").Length, UndoLogicLines + 1,
                  "NbtUndoLogic.cs: строк " + Num (UndoLogicLines) + " (эталон после правок S15)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S15)");
+                 "MainActivity.cs побайтовый размер " + Num (MainActivityBytes) + " B (эталон ПОСЛЕ проводки S20)");
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S15)");
+                 "MainActivity.cs: строк " + Num (MainActivityLines) + " (эталон ПОСЛЕ проводки S20)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtProbeLog.cs")), ProbeLogBytes,
                  "NbtProbeLog.cs побайтовый размер " + Num (ProbeLogBytes) + " B (эталон после добавления формата S15)");
             EqI (LinesOf (logText ?? "").Length, ProbeLogLines + 1,
@@ -1123,11 +1123,11 @@ namespace S15Probe
             // ---- (7) strings.xml: подпись `act_undo` добавлена (66 записей) ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ проводки S20)");
             EqI (LinesOf (strings ?? "").Length, StringsLines + 1,
-                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S18)");
+                 "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ проводки S20)");
             EqI (CountOccurrences (strings ?? "", "<string"), StringsRecords,
-                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S18: 67 прежних + 2 переключателя)");
+                 "в strings.xml ровно " + Num (StringsRecords) + " записей (эталон ПОСЛЕ S20: 69 прежних + `act_refresh`)");
             EqI (CountOccurrences (strings ?? "", "name=\"act_undo\""), 1, "ключ `act_undo` объявлен РОВНО один раз");
             EqI (CountOccurrences (strings ?? "", ">Undo</string>"), 1,
                  "значение `Undo` встречается ровно один раз (дублей подписей нет)");

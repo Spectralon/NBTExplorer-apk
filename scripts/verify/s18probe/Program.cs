@@ -59,13 +59,14 @@ namespace S18Probe
         private const long HexBytes = 52684L;
         private const int HostLines = 1597;
         private const long HostBytes = 91322L;
-        private const int StringsLines = 177;
-        private const long StringsBytes = 13772L;
-        private const int StringsRecords = 69;
+        private const int StringsLines = 186;
+        private const long StringsBytes = 14602L;
+        private const int StringsRecords = 70;
 
-        // Замороженные эталоны S17 (S18 их НЕ трогала):
-        private const int MainLines = 7066;
-        private const long MainBytes = 446376L;
+        // Замороженные эталоны S17 (S18 их НЕ трогала); MainActivity.cs с фазы S20 — новый
+        // эталон (ряд браузера: поле ввода имени + кнопка Refresh):
+        private const int MainLines = 7238;
+        private const long MainBytes = 459346L;
         private const int ProbeLogLines = 1030;
         private const long ProbeLogBytes = 92559L;
         private const int ScriptLines = 756;
@@ -704,7 +705,7 @@ namespace S18Probe
             // ---- (7) strings.xml: 69 записей, обе подписи ПОСЛЕ hex-подписей ----
             string strings = ReadSource (@"NBTExplorer.Android\Resources\values\strings.xml") ?? "";
             EqI (CountOccurrences (strings, "<string"), StringsRecords,
-                 "strings.xml: ровно " + Num (StringsRecords) + " записей (67 прежних + hex_textview + hex_hexview фазы S18)");
+                 "strings.xml: ровно " + Num (StringsRecords) + " записей (67 прежних + hex_textview + hex_hexview фазы S18 + act_refresh фазы S20)");
             Check (strings.Contains ("<string name=\"hex_textview\">Text view</string>"),
                    "strings.xml: hex_textview = \"Text view\" (буквально, ASCII)");
             Check (strings.Contains ("<string name=\"hex_hexview\">Hex view</string>"),
@@ -729,14 +730,14 @@ namespace S18Probe
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtHexModel.cs")), HexBytes,
                  "NbtHexModel.cs побайтовый размер " + Num (HexBytes) + " B (эталон ПОСЛЕ S18)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "Resources", "values", "strings.xml")), StringsBytes,
-                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ S18)");
-            EqI (LinesOf (strings).Length, StringsLines + 1, "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ S18)");
+                 "strings.xml побайтовый размер " + Num (StringsBytes) + " B (эталон ПОСЛЕ S20)");
+            EqI (LinesOf (strings).Length, StringsLines + 1, "strings.xml: строк " + Num (StringsLines) + " (эталон ПОСЛЕ S20)");
 
-            // ---- (9) замороженные эталоны S17 (S18 их НЕ трогала) ----
+            // ---- (9) замороженные эталоны S17 (MainActivity.cs — эталон ПОСЛЕ S20) ----
             string mainText = ReadSource (@"NBTExplorer.Android\MainActivity.cs") ?? "";
-            EqI (LinesOf (mainText).Length, MainLines + 1, "MainActivity.cs: строк " + Num (MainLines) + " (S18 НЕ менял)");
+            EqI (LinesOf (mainText).Length, MainLines + 1, "MainActivity.cs: строк " + Num (MainLines) + " (эталон ПОСЛЕ S20)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainBytes,
-                 "MainActivity.cs побайтовый размер " + Num (MainBytes) + " B (S18 НЕ менял)");
+                 "MainActivity.cs побайтовый размер " + Num (MainBytes) + " B (эталон ПОСЛЕ S20)");
             string probeLogText = ReadSource (@"NBTExplorer.Android\NbtProbeLog.cs") ?? "";
             EqI (LinesOf (probeLogText).Length, ProbeLogLines + 1, "NbtProbeLog.cs: строк " + Num (ProbeLogLines) + " (S18 НЕ трогал — новых форматов нет)");
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "NbtProbeLog.cs")), ProbeLogBytes,

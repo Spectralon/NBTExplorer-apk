@@ -57,11 +57,11 @@ namespace S12Probe
         private const long ModelReleaseSize = 61440L;
         private const long ModelDebugSize = 70144L;
 
-        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S17 (пункт меню «Select all» и
-        //      SelectAllCore; прежние проводки S12a/S12b/S13/S14/S15/S16 сохранены):
+        // ---- эталонный размер MainActivity.cs ПОСЛЕ проводки S20 (браузер: поле ввода имени
+        //      с подсказками + кнопка Refresh; прежние проводки S12a…S19 сохранены):
         //      побайтовая сверка не даёт незаметным дополнительным правкам пройти мимо зонда ----
-        private const int MainActivityLines = 7066;
-        private const long MainActivityBytes = 446376L;
+        private const int MainActivityLines = 7238;
+        private const long MainActivityBytes = 459346L;
 
         // ============================================================
         //  мини-раннер
@@ -1801,10 +1801,10 @@ namespace S12Probe
             // ---- MainActivity: ПРОВОДКА S12a-2 ОБЯЗАНА БЫТЬ (кнопки, ядро, диспетчер) ----
             Check (mainText != null, "MainActivity.cs прочитан (сверка проводки S12a-2)");
             EqI (LinesOf (mainText ?? "").Length, MainActivityLines + 1,
-                 "MainActivity.cs: строк " + MainActivityLines + " (эталонный размер после проводки S14)")
+                 "MainActivity.cs: строк " + MainActivityLines + " (эталонный размер после проводки S20)")
             ;
             EqL (SizeOf (RepoPath ("NBTExplorer.Android", "MainActivity.cs")), MainActivityBytes,
-                 "MainActivity.cs побайтовый размер " + MainActivityBytes + " B (эталон после проводки S14)");
+                 "MainActivity.cs побайтовый размер " + MainActivityBytes + " B (эталон после проводки S20)");
             Check (mainCode.Contains ("case \"moveup\":") && mainCode.Contains ("case \"movedown\":"),
                    "в диспетчере есть оба узловых вида перемещения (разыменование общим `FindByPath`, диагноз `node not found:` корректен)");
             EqI (CountOccurrences (mainCode, "MoveNodeCore ("), 6,
@@ -1980,8 +1980,8 @@ namespace S12Probe
             Check (stringsText != null, "strings.xml прочитан");
 
             // ---- эталон записи и новые ключи ----
-            EqI (CountOccurrences (stringsText, "<string"), 69,
-                 "в strings.xml ровно 69 записей: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 + 1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16 + 2 переключателя вида hex-диалога S18")
+            EqI (CountOccurrences (stringsText, "<string"), 70,
+                 "в strings.xml ровно 70 записей: 61 прежняя + 2 подписи перемещения S12a-2 + 1 кнопка `Clear list` S12b-2 + 1 кнопка `Menu` S13 + 1 кнопка `Undo` S15 + 1 кнопка `JSON` S16 + 2 переключателя вида hex-диалога S18 + 1 кнопка `Refresh` S20")
             ;
             EqI (CountOccurrences (stringsText, "name=\"act_move_up\""), 1, "ключ `act_move_up` объявлен РОВНО один раз");
             EqI (CountOccurrences (stringsText, "name=\"act_move_down\""), 1, "ключ `act_move_down` объявлен РОВНО один раз");

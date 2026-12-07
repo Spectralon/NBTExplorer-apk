@@ -1,0 +1,104 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Headless-зонд фазы S20 (вне solution; в сборку продукта не входит): браузер файлов —
+    поле ввода имени с подсказками + обновление папки.
+
+    ПРАВКИ фазы S20 (три файла продукта + этот зонд):
+      • `NBTExplorer.Android\FileBrowser.cs` — НОВЫЙ ЧИСТЫЙ предикат
+        `FilterSuggestions (IList<FileBrowserEntry> entries, string prefix)` → `List<string>`
+        имён записей ТЕКУЩЕГО каталога (префикс, регистронезависимый OrdinalIgnoreCase;
+        пустой/null префикс → пустой список; нет совпадений → пустой список; порядок =
+        порядок entries; каталоги и файлы alike);
+      • `NBTExplorer.Android\MainActivity.cs` — browser-режим: ряд НАД списком
+        (`AutoCompleteTextView` + `ArrayAdapter<string>` + кнопка `Refresh`), TextChanged →
+        `FileBrowser.FilterSuggestions` → адаптер подсказок; выбор подсказки = тот же исход,
+        что тап по строке браузера — общий `OpenBrowserEntry` (канон S11a-подтверждений и
+        открытие документов без изменений); `RefreshBrowser` = повторное перечисление текущего
+        каталога через `Navigate` (строка лога перечисления прежнего формата — печататель
+        `NbtProbeLog.Listing` НЕ менялся); в tree-режиме ряд СКРЫТ (`ShowDocumentTree`: GONE);
+      • `Resources\values\strings.xml` — +1 запись (`act_refresh` = `Refresh`, ПОСЛЕ
+        hex-подписей; 70 записей);
+      • `NbtProbeLog.cs` НЕ трогался — новых форматов строк НЕТ (NBTE-LIST прежнего канона);
+      • новых `.cs` в каталоге Android-проекта НЕТ (счётчик 20; Android-заглушки зонда живут
+        здесь, в scripts\verify\s20probe).
+
+    Компилирует ПРОИЗВОДЯЩИЕ файлы Android-проекта напрямую через <Compile Include>, а не
+    копии алгоритмов (ловушка «проверяется копия, а не оригинал» — report.md §6):
+      ..\..\..\NBTExplorer.Android\FileBrowser.cs        — браузер + НОВЫЙ предикат
+                                                           `FilterSuggestions` (S20);
+      ..\..\..\NBTExplorer.Android\NbtDocumentOpener.cs  — открыватель (`IsNbtFile` вызывается
+                                                           из `FileBrowser.List`; слой S19);
+      ..\..\..\NBTExplorer.Android\NbtProbeLog.cs        — печататели NBTE-* (NBTE-LIST — прежний);
+      ..\..\..\NBTExplorer.Android\NbtEditScript.cs      — whitelist `nbte-act` (заморожен);
+      ..\..\..\NBTExplorer.Android\NbtEditLogic.cs       — слой S8 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtBatchLogic.cs      — слой S11b/S12a/S17 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs    — слой S11a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtMoveLogic.cs       — слой S12a (сверка);
+      ..\..\..\NBTExplorer.Android\NbtClearLogic.cs      — слой S12b (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs   — слой S13/S16/S17 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs  — слой S14 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtUndoLogic.cs       — слой S15 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtJsonLogic.cs       — слой S16 (сверка);
+      ..\..\..\NBTExplorer.Android\NbtHexModel.cs        — слой S10a/S10b/S18 (сверка);
+      AndroidStubs.cs — заглушки фреймворковых привязок (Context/View/ViewGroup/LinearLayout/
+                        ImageView/TextView/BaseAdapter/Java.Lang.Object/ComplexUnitType/
+                        GravityFlags/Orientation + генерируемый Resource.Drawable):
+                        `FileBrowser.cs` содержит Android-адаптер строк, поэтому net8.0-зонд
+                        компилируется только с этими заглушками (тот же приём, что
+                        `Android.Util.Log` у s8probe/s7probe). Сам факт сборки предиката
+                        `FilterSuggestions` этим net8.0-проектом — доказательство его чистоты;
+      ..\s8probe\LogStub.cs — заглушка `Android.Util.Log` с ПЕРЕХВАТОМ вывода (линкуется,
+                        дубликат не создаётся): формат `NBTE-LIST` проверяется НАСТОЯЩИМ
+                        печатателем `NbtProbeLog.Listing`.
+
+    Покрывается (секции): 1) `FilterSuggestions` — матрица спеки на КОПИЯХ фикстур
+    ('leve' → [level.dat] в каталоге с единственным level*-файлом; 'L'/'l'/'LEVE' —
+    регистронезависимость; ''/null → []; 'zzz' → []; каталоги включены; порядок = порядок
+    entries; защита null; на полной копии 1_8_3-survival — множественные совпадения префикса
+    в порядке `List` (канон префиксного фильтра)); 2) дисциплина MainActivity.cs ИЗ ЗАМЕРА
+    (AutoCompleteTextView/адаптер/порог/hint/Refresh/act_refresh/скрытие в tree-режиме/
+    общий OpenBrowserEntry/счётчик NBTE- НЕ изменился) + формат `NBTE-LIST` ЭТАЛОННЫМ
+    печатателем; 3) strings.xml: 70 записей, `act_refresh` РОВНО один, ПОСЛЕ hex-подписей,
+    значение `Refresh` уникально; 4) эталоны размеров правленых файлов ПО замеру + LF-only +
+    BOM нет + `.cs` = 20 + csproj продукта и зонда без <PackageReference>; 5) sha256
+    `NBTModel.dll` (модель не менялась; эталон report.md §5) + побайтовая неизменность
+    фикстур (25 файлов, 174 645 B) до/после прогона.
+
+    Фикстуры НЕ ИЗМЕНЯЮТСЯ: все мутации — только копиями во временном каталоге
+    <repo>\.tmp\s20work\run-*. sha256 исходных фикстур сверяется ДО и ПОСЛЕ прогона.
+    Печатает `OK  <проверка>` / `FAIL <проверка>` + заголовки секций (нумерованные, с
+    дефисами по бокам), итог `Проверок: <N>, провалено: <M>` и `RESULT: OK` /
+    `RESULT: FAIL (n)`; код возврата = число проваленных проверок.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>s20probe</AssemblyName>
+    <RootNamespace>S20Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PackageReference здесь быть НЕ ДОЛЖНО: только фреймворковые сборки и ProjectReference. -->
+    <ProjectReference Include="..\..\..\NBTModel\NBTModel.csproj" />
+    <Compile Include="..\..\..\NBTExplorer.Android\FileBrowser.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtDocumentOpener.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtProbeLog.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditScript.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtEditLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtBatchLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtConfirmLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtMoveLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtClearLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeMenuLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtTreeStateLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtUndoLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtJsonLogic.cs" />
+    <Compile Include="..\..\..\NBTExplorer.Android\NbtHexModel.cs" />
+    <!-- AndroidStubs.cs и Program.cs подхватываются SDK по умолчанию (каталог зонда). -->
+    <Compile Include="..\s8probe\LogStub.cs" />
+  </ItemGroup>
+
+</Project>
