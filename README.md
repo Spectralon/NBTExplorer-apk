@@ -1,33 +1,37 @@
 # NBTExplorer
 
-NBTExplorer is an open-source NBT editor for all common sources of NBT data.  It's mainly intended for editing [Minecraft](http://www.minecraft.net) game data.
+NBTExplorer — редактор NBT-данных для всех распространённых источников NBT, в первую очередь для игровых данных [Minecraft](http://www.minecraft.net).
 
-## Supported Formats
+Это форк [jaquadro/NBTExplorer](https://github.com/jaquadro/NBTExplorer) (MIT), модернизированный на **.NET 8**:
 
-NBTExplorer supports reading and writing the following formats:
+* **десктопная WinForms-версия** (`NBTExplorer/`) переведена с .NET Framework 2.0 на **.NET 8** (`net8.0-windows`) — служит эталонным UI и средством headless-проверок модели;
+* **Android-версия** (`NBTExplorer.Android/`) — нативное приложение на **.NET for Android** (`net8.0-android`, фреймворковые Android-view, без MAUI и AndroidX) с полным паритетом с десктопом: дерево тегов, все типы тегов, region/cubic-region, поиск и замена по правилам, hex-редактор (с режимом Text View), контекстное меню, undo, JSON-экспорт, браузер файлов с подсказками и открытие по «Открыть с помощью».
 
-* Standard NBT files (e.g. level.dat)
-* Schematic files
-* Uncompressed NBT files (e.g. idcounts.dat)
-* Minecraft region files (*.mcr)
-* Minecraft anvil files (*.mca)
-* Cubic Chunks region files (r2*.mcr, r2*.mca)
+Общая модель NBT вынесена в платформенно-независимую библиотеку `NBTModel` (`net8.0` + `net8.0-android`); консольный инструмент `NBTUtil` (печать дерева / JSON-экспорт) работает на любой платформе с .NET 8.
 
-## System Requirements
+## Поддерживаемые форматы
 
-### Windows
+Чтение и запись (на Android сохранение — стандартный big-endian NBT):
 
-Windows XP or later, .NET Framework 2.0 or later.
+* обычные NBT-файлы (`.dat`, `.nbt`, `level.dat` и т.п.), **включая little-endian формат Minecraft PE** — определяется автоматически по заголовку;
+* schematic-файлы (`.schematic`, `.bpt`);
+* несжатые NBT-файлы (`.dat_mcr`, например `idcounts.dat`);
+* region-файлы Minecraft (`.mcr`);
+* anvil-файлы Minecraft (`.mca`);
+* cubic chunks region-файлы (`r2*.mcr`, `r2*.mca`).
 
-### Linux
+Расширения, зарегистрированные в Android-версии («Открыть с помощью»): `.dat`, `.dat_old`, `.dat_mcr`, `.nbt`, `.schematic`, `.bpt`, `.rc`, `.mca`, `.mcr`.
 
-NBTExplorer is compatible with recent Mono runtimes, at least 2.6 or later.
-Minimally, your system needs the `mono-core` and `mono-winforms` packages, or whatever package set is equivalent.
+## Системные требования
 
-### Mac
+### Windows (десктоп)
 
-A separate Mac version with a native UI is available.  All Mono dependencies are included within the app package.
-Minimum supported OS is OSX 10.8 Mountain Lion, but it may run on versions as early as Snow Leopard.
+Windows 10 или новее, .NET 8 Runtime. Сборка из исходников — .NET SDK 8 (см. `AGENTS.md`).
 
-The Windows version of NBTExplorer can still be used if the Mac version does not work.  You will need to install the
-Mono runtime, and then run NBTExplorer with Mono from the command line.
+### Android
+
+Устройство с Android 5.0 (API 21) и новее; целевая версия API — 34. Готовый подписанный APK — `dist/apk/NBTExplorer-1.1.0-release.apk` (сборка — командой `dotnet publish` из `AGENTS.md`). Для чтения/записи файлов мира приложению требуется разрешение «Доступ ко всем файлам» (MANAGE_EXTERNAL_STORAGE) либо выбор каталога через системный диалог.
+
+### Прочее
+
+Легаси-версии под Mono (Linux) и отдельная Mac-версия из этого форка исключены: десктопная часть — только Windows/.NET 8. Кроссплатформенные компоненты (`NBTModel`, `NBTUtil`) работают на любой ОС с .NET 8.
